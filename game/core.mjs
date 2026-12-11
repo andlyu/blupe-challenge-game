@@ -131,10 +131,11 @@ function projection(state, player, now, readiness) {
     tasks: Object.entries(TASKS).map(([id, task]) => ({ id, label: task.label })),
     rounds: state.rounds.map(round => ({
       id: round.id, task: TASKS[round.task].label, question: round.question, setup: round.setup,
-      phase: round.phase, qualified: qualifies(round), rank: round.rank, totals: totals(round),
+      phase: round.phase, qualified: qualifies(round), rank: round.rank, totals: totals(round), duration: RUN_DURATION,
       stake: player ? round.bets.find(bet => bet.playerId === player.id)?.amount ?? 0 : 0,
       side: player ? round.bets.find(bet => bet.playerId === player.id)?.side ?? null : null,
-      runner: round.runnerName, video: round.video, feed: round.feed, message: round.message,
+      runner: round.runnerName, approach: round.approach, station: round.station, episodeId: round.episodeId,
+      video: round.video, feed: round.feed, message: round.message,
       verdict: round.verdict, reason: round.reason, evidence: round.evidence,
       judgeVersion: round.judgeVersion, reviewEnds: round.reviewEnds,
       canStop: Boolean(player && player.id === round.runnerId && round.remote && REMOTE_ACTIVE.has(round.phase)),

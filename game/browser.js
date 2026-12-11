@@ -39,13 +39,13 @@ function roundCard(round, queue, active) {
     ${button("remove", round.id, "Remove", true)}
     ${queue && game.ready && !active ? button("start", round.id, "Run on BluPe") : ""}
     </div>` : "";
-  return `<article class="card"><h3>${escaped(round.question)}</h3><p>${escaped(round.task)} · ${escaped(round.setup)}</p>
+  return `<article class="card"><h3>${escaped(round.question)}</h3><p>${escaped(round.task)} · ${escaped(round.setup)} · ${round.duration}s run limit</p>
     <p class="tally">YES ${round.totals.yes} · NO ${round.totals.no} chips</p>${stake}${choice}</article>`;
 }
 
 function activeCard(round) {
   const media = round.video ? `<video controls preload="metadata" src="${escaped(round.video)}"></video>`
-    : round.feed ? '<img class="feed" id="live-feed" alt="Live BluPe arm camera">' : "";
+    : round.feed && round.phase === "running" ? '<img class="feed" id="live-feed" alt="Live BluPe arm camera">' : "";
   const result = round.verdict ? `<p><strong>Gemini: ${escaped(round.verdict.toUpperCase())}</strong> · ${escaped(round.reason)}</p>
     <p>${escaped(round.evidence)} · ${escaped(round.judgeVersion ?? game.judge)}</p>` : "";
   const review = round.phase === "review" ? `<p><strong id="timer"></strong> · ${round.override
@@ -53,7 +53,7 @@ function activeCard(round) {
     : "Default result: " + (round.verdict === "yes" ? "YES" : "NO")}</p>
     ${game.player && !round.override ? button("override", round.id, "Propose override") : ""}
     ${game.player && round.override && !round.override.mine && !round.veto ? button("veto", round.id, "Block override") : ""}` : "";
-  return `<h3>${escaped(round.question)}</h3><p>${escaped(stages[round.phase])} · ${escaped(round.runner)}</p>
+  return `<h3>${escaped(round.question)}</h3><p>${[stages[round.phase],round.runner,round.approach,round.station].filter(Boolean).map(escaped).join(" · ")}</p>
     <p>${escaped(round.message)}</p>${media}${result}${review}
     ${round.canStop ? button("stop", round.id, "Stop run", true) : ""}`;
 }
@@ -83,6 +83,7 @@ function render() {
     '<p class="placeholder">No open proposals.</p>';
   byId("history").innerHTML = history.map(round => `<article class="card"><h3>${escaped(round.question)}</h3>
     <p>${round.final ? "Final: " + round.final.toUpperCase() : "Canceled"} · ${escaped(round.message || round.reason || "")}</p>
+    ${round.runner ? `<p>${[round.runner,round.approach,round.station,round.episodeId].filter(Boolean).map(escaped).join(" · ")}</p>` : ""}
     ${round.verdict ? `<p>Gemini: ${escaped(round.verdict)}${round.override ? " · Override " + (round.veto ? "blocked" : "accepted") : ""}</p>` : ""}
     ${round.paid ? `<p>Your payout: ${round.paid} chips</p>` : ""}
     ${round.video ? `<a class="link" href="${escaped(round.video)}" target="_blank" rel="noopener">Watch replay</a>` : ""}</article>`).join("") ||

@@ -13,12 +13,13 @@ Set these on the host. Keep values for credentials outside Git.
 | `BLUPE_RUNNER_ORIGIN` | Exact HTTPS origin of the approved existing BluPe runner. |
 | `BLUPE_ROBOT_ID` | Approved physical YAM station identifier. |
 | `BLUPE_PROVIDER`, `BLUPE_POLICY_MODEL` | Selected, configured BluPe physical execution approach and model. |
+| `BLUPE_EXECUTOR` | Set to `controller` when the selected BluPe runner uses direct robot-controller execution. |
 | `BLUPE_PROVIDER_KEY` | Provider credential if required by that runner. |
 | `GEMINI_API_KEY` | Server-side Gemini API credential for reviewing the evidence and suggesting challenges. |
 | `GEMINI_JUDGE_MODEL` | Optional exact model configuration. The selected default is `gemini-3.8-flash`. |
 
 Read the [BluPe Harness contract](docs/BLUPE-HARNESS-CONTRACT.md), [control contract](docs/CONTROL-CONTRACT.md), and [working checklist](docs/COMPLETION-CHECKLIST.md) before physical verification. The adapter uses the existing runner's visitor session, Run, status and Stop operations. [BluPe Robot API](https://blupe.io/docs/robot-api/)
 
-The room can accept proposals and bets before the physical backend is configured. The connection status explains when hardware launch is unavailable. A matched public replay is required for judging. This version uses Gemini’s inline video request budget, so the runner needs to publish a judgeable MP4 under 12 MB.
+The room can accept proposals and bets before the physical backend is configured. The connection status explains when hardware launch is unavailable. Use a provisioned or funded runner identity for the public game. Guest allowance sessions belong to individual Playground visitors. A matched public replay is required for judging.
 
 Name and email remain on the server. The confirmed runner’s name appears with the run and the BluPe runner receives both fields for attribution. Game cookies and runner capabilities remain separate.

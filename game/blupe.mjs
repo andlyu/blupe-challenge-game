@@ -5,7 +5,7 @@ const ARCHIVE_PATH = "/datasets/andlyu/Public-YAM-runs/resolve/main/";
 
 function runnerReady(env) {
   return Boolean(env.BLUPE_RUNNER_ORIGIN && env.BLUPE_ROBOT_ID && env.BLUPE_PROVIDER &&
-    env.BLUPE_POLICY_MODEL && env.GEMINI_API_KEY);
+    env.BLUPE_PROVIDER !== "guest_astra" && env.BLUPE_POLICY_MODEL && env.GEMINI_API_KEY);
 }
 
 function blupeOrigin(env) {
@@ -46,6 +46,7 @@ async function runnerSession(env) {
 
 async function sendRun(env, round, runner) {
   return (await runnerRequest(env, "/api/run", round.remote, {
+    ...(env.BLUPE_EXECUTOR === "controller" ? { executor: "controller", controller_model: env.BLUPE_POLICY_MODEL } : {}),
     provider: env.BLUPE_PROVIDER, model: env.BLUPE_POLICY_MODEL, api_key: env.BLUPE_PROVIDER_KEY || "",
     prompt: TASKS[round.task].prompt, runner_name: runner.name, email: runner.email,
     email_run_video: false, run_duration_s: RUN_DURATION
@@ -63,10 +64,14 @@ function verifiedVideo(raw, env) {
 }
 
 async function replayFor(round, env) {
-  const path = "/api/past-runs?preview=1&episode_id=" + encodeURIComponent(round.episodeId);
-  const { body } = await runnerRequest(env, path);
-  const row = body.runs?.find(item => item.episode_id === round.episodeId);
-  return verifiedVideo(row?.video_url, env);
+  const path = "/api/past-runs?episode_id=" + encodeURIComponent(round.episodeId);
+  for (const suffix of ["&preview=1", ""]) {
+    const { body } = await runnerRequest(env, path + suffix);
+    const row = body.runs?.find(item => item.episode_id === round.episodeId);
+    const video = verifiedVideo(row?.video_url, env);
+    if (video) return video;
+  }
+  return null;
 }
 
 async function gemini(env, parts, schema, timeout = 50_000) {
@@ -90,9 +95,143 @@ async function gemini(env, parts, schema, timeout = 50_000) {
   };
 }
 
-async function videoPart(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(18_000) });
-  if (!response.ok || !response.headers.get("content-type")?.startsWith("video/mp4")) throw new Error("Replay unavailable for judging");
+const REPLAY_MIME = "video/mp4";
+const INLINE_VIDEO_BYTES = 12_000_000;
+const FILE_VIDEO_BYTES = 2_000_000_000;
+
+function judgeTimeLeft(deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error("Gemini replay review timed out");
+  return remaining;
+}
+
+async function fetchReplay(url, deadline, headers) {
+  const original = new URL(url);
+  let source = original;
+  let fromArchive = original.origin === "https://huggingface.co";
+  let archiveMp4 = fromArchive && original.pathname.endsWith(".mp4");
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    const response = await fetch(source, {
+      headers, redirect: "manual", signal: AbortSignal.timeout(judgeTimeLeft(deadline))
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return { response, archiveMp4 };
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    if (!location) break;
+    source = new URL(location, source);
+    // The runner may redirect to the approved public archive, and the archive to its storage hosts.
+    const archive = source.origin === "https://huggingface.co" && source.pathname.startsWith(ARCHIVE_PATH);
+    const storage = fromArchive && !source.port &&
+      /\.(?:huggingface\.co|hf\.co)$/.test(source.hostname);
+    if (source.protocol !== "https:" || source.username || source.password ||
+        (source.origin !== original.origin && !archive && !storage)) break;
+    fromArchive ||= archive;
+    archiveMp4 ||= archive && source.pathname.endsWith(".mp4");
+  }
+  throw new Error("The replay redirected outside its approved hosts");
+}
+
+function replayByteCount(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return;
+  const bytes = Number(value);
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > FILE_VIDEO_BYTES) {
+    throw new Error("The replay size is outside the Gemini Files API limit");
+  }
+  return bytes;
+}
+
+async function rangeByteCount(url, deadline) {
+  const { response } = await fetchReplay(url, deadline, { Range: "bytes=0-0" });
+  await response.body?.cancel();
+  if (response.status !== 206) return;
+  return replayByteCount(/^bytes 0-0\/(\d+)$/i.exec(response.headers.get("content-range"))?.[1]);
+}
+
+/** @typedef {{mimeType: string, sizeBytes: number, samplingFps: number,
+ * transport: "inline" | "files_api", providerSha256?: string, expiresAt?: string,
+ * cleanup?: "deleted" | "provider_expiry"}} JudgeMediaReceipt */
+
+async function uploadReplay(body, env, size, deadline, onFile) {
+  // Gemini Files REST v1beta uses start, upload/finalize, then ACTIVE polling.
+  // https://ai.google.dev/gemini-api/docs/video-understanding
+  const headers = { "x-goog-api-key": env.GEMINI_API_KEY };
+  const start = await fetch(`${GOOGLE}/upload/v1beta/files`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(judgeTimeLeft(deadline)),
+    headers: { ...headers, "Content-Type": "application/json", "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(size),
+      "X-Goog-Upload-Header-Content-Type": REPLAY_MIME },
+    body: JSON.stringify({ file: { displayName: "BluPe challenge replay" } })
+  });
+  if (!start.ok) throw new Error(`Gemini upload initialization failed (HTTP ${start.status})`);
+  const uploadUrl = new URL(start.headers.get("x-goog-upload-url") || "/", GOOGLE);
+  if (uploadUrl.origin !== GOOGLE || uploadUrl.pathname !== "/upload/v1beta/files" || !uploadUrl.search ||
+      uploadUrl.username || uploadUrl.password || uploadUrl.hash) {
+    throw new Error("Gemini returned an invalid upload address");
+  }
+
+  // Workers derives Content-Length from FixedLengthStream. The replay never needs a large in-memory buffer.
+  // https://developers.cloudflare.com/workers/runtime-apis/request/#set-the-content-length-header
+  const { readable, writable } = new FixedLengthStream(size);
+  const transfer = new AbortController();
+  const signal = AbortSignal.any([transfer.signal, AbortSignal.timeout(judgeTimeLeft(deadline))]);
+  const pump = body.pipeTo(writable, { signal });
+  let file;
+  try {
+    const [receipt] = await Promise.all([fetch(uploadUrl, {
+      method: "POST", redirect: "error", signal, body: readable, duplex: "half",
+      headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" }
+    }).then(async response => {
+      if (!response.ok) throw new Error(`Gemini upload failed (HTTP ${response.status})`);
+      return (await response.json()).file;
+    }), pump]);
+    file = receipt;
+  } finally {
+    transfer.abort();
+    await pump.catch(() => {});
+  }
+
+  if (!/^files\/[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(file?.name || "")) {
+    throw new Error("Gemini returned an invalid file receipt");
+  }
+  const resource = `${GOOGLE}/v1beta/${file.name}`;
+  /** @type {JudgeMediaReceipt} */
+  const media = { mimeType: REPLAY_MIME, sizeBytes: size, samplingFps: 2, transport: "files_api", cleanup: "provider_expiry" };
+  onFile({ resource, media });
+  for (;;) {
+    if (Number.isFinite(Date.parse(file.expirationTime))) media.expiresAt = file.expirationTime;
+    if (file.state === "ACTIVE") break;
+    if (file.state !== "PROCESSING" || judgeTimeLeft(deadline) < 2_500) {
+      throw new Error("Gemini could not prepare the uploaded replay");
+    }
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    const status = await fetch(resource, { headers, redirect: "error", signal: AbortSignal.timeout(judgeTimeLeft(deadline)) });
+    if (!status.ok) throw new Error(`Gemini file status failed (HTTP ${status.status})`);
+    file = await status.json();
+  }
+  if (file.uri !== resource || file.mimeType !== REPLAY_MIME || replayByteCount(file.sizeBytes) !== size) {
+    throw new Error("Gemini file receipt does not match the uploaded replay");
+  }
+  if (/^[A-Za-z0-9+/]{43}=$/.test(file.sha256Hash || "")) media.providerSha256 = file.sha256Hash;
+  return { part: { fileData: { mimeType: REPLAY_MIME, fileUri: resource }, videoMetadata: { fps: 2 } }, media };
+}
+
+async function videoPart(url, env, deadline, onFile) {
+  const approved = verifiedVideo(url, env);
+  if (!approved) throw new Error("Replay is outside the approved BluPe sources");
+  const { response, archiveMp4 } = await fetchReplay(approved, deadline);
+  const mime = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (response.status !== 200 || !response.body || (mime !== REPLAY_MIME && !(archiveMp4 && mime === "application/octet-stream"))) {
+    await response.body?.cancel();
+    throw new Error("Replay unavailable for judging");
+  }
+  let expected;
+  try {
+    expected = replayByteCount(response.headers.get("content-length")) ?? await rangeByteCount(approved, deadline).catch(() => undefined);
+    if (expected > INLINE_VIDEO_BYTES) return await uploadReplay(response.body, env, expected, deadline, onFile);
+  } catch (error) {
+    await response.body.cancel().catch(() => {});
+    throw error;
+  }
   const reader = response.body.getReader();
   const chunks = [];
   let count = 0;
@@ -100,12 +239,13 @@ async function videoPart(url) {
     const { done, value } = await reader.read();
     if (done) break;
     count += value.length;
-    if (count > 12_000_000) {
+    if (count > INLINE_VIDEO_BYTES) {
       await reader.cancel();
-      throw new Error("Replay exceeds this judge’s upload limit");
+      throw new Error("A large replay needs an accurate byte count for upload");
     }
     chunks.push(value);
   }
+  if (!count || (expected !== undefined && count !== expected)) throw new Error("The replay byte count does not match its download");
   const bytes = new Uint8Array(count);
   let offset = 0;
   for (const chunk of chunks) {
@@ -116,7 +256,8 @@ async function videoPart(url) {
   for (let index = 0; index < bytes.length; index += 8192) {
     binary.push(String.fromCharCode(...bytes.subarray(index, index + 8192)));
   }
-  return { inlineData: { mimeType: "video/mp4", data: btoa(binary.join("")) }, videoMetadata: { fps: 2 } };
+  return { part: { inlineData: { mimeType: REPLAY_MIME, data: btoa(binary.join("")) }, videoMetadata: { fps: 2 } },
+    media: { mimeType: REPLAY_MIME, sizeBytes: count, samplingFps: 2, transport: "inline" } };
 }
 
 async function judge(round, env) {
@@ -124,15 +265,28 @@ async function judge(round, env) {
     "Return yes only if the rule is visibly met, no for a visible failure, or unclear when evidence is insufficient. " +
     "Cite a visible cue and timestamp. Evaluate the stated starting setup as part of the challenge. " +
     JSON.stringify({ setup: round.setup, rule: round.question });
-  const { data, model } = await gemini(env, [{ text: prompt }, await videoPart(round.video)], {
-    type: "object", required: ["verdict", "reason", "evidence"], properties: {
-      verdict: { type: "string", enum: ["yes", "no", "unclear"] },
-      reason: { type: "string" }, evidence: { type: "string" }
+  // Leave time to persist the ruling within advanceRound's 95-second lock.
+  const deadline = Date.now() + 78_000;
+  let uploaded;
+  try {
+    const { part, media } = await videoPart(round.video, env, deadline, file => { uploaded = file; });
+    const { data, model } = await gemini(env, [{ text: prompt }, part], {
+      type: "object", required: ["verdict", "reason", "evidence"], properties: {
+        verdict: { type: "string", enum: ["yes", "no", "unclear"] },
+        reason: { type: "string" }, evidence: { type: "string" }
+      }
+    }, Math.min(50_000, judgeTimeLeft(deadline)));
+    if (!data || !["yes", "no", "unclear"].includes(data.verdict)) throw new Error("Gemini returned an invalid verdict");
+    return { verdict: data.verdict, reason: textField(data.reason, 400, "a reason"),
+      evidence: textField(data.evidence, 240, "evidence"), judgeVersion: model, judgeMedia: media };
+  } finally {
+    if (uploaded) {
+      // Files also expire automatically if best-effort cleanup fails.
+      const deleted = await fetch(uploaded.resource, { method: "DELETE", redirect: "error",
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY }, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+      if (deleted?.ok || deleted?.status === 404) uploaded.media.cleanup = "deleted";
     }
-  });
-  if (!["yes", "no", "unclear"].includes(data.verdict)) throw new Error("Gemini returned an invalid verdict");
-  return { verdict: data.verdict, reason: textField(data.reason, 400, "a reason"),
-    evidence: textField(data.evidence, 240, "evidence"), judgeVersion: model };
+  }
 }
 
 async function suggest(env) {
@@ -221,6 +375,7 @@ async function advanceRound(env, now) {
       const started = await sendRun(env, round, runner);
       if (typeof started.attempt_id === "string") patch.attempt = started.attempt_id;
       patch.phase = REMOTE_ACTIVE.has(started.status) ? started.status : "starting";
+      patch.station = env.BLUPE_ROBOT_ID;
       if (remote.camera && /^[a-z0-9_-]+$/i.test(remote.camera)) patch.feed = "/api/feed?round=" + round.id;
     } else if (round.phase === "judging") {
       Object.assign(patch, await judge(round, env), { phase: "review", reviewEnds: Date.now() + REVIEW_MS });
@@ -232,14 +387,18 @@ async function advanceRound(env, now) {
       const { body } = await runnerRequest(env, "/api/status", round.remote);
       if (round.attempt && body.attempt_id !== round.attempt) {
         cancelRun(patch, "The BluPe run could no longer be matched. Stakes returned.");
-      } else if (REMOTE_ACTIVE.has(body.status)) {
-        Object.assign(patch, { phase: body.status, attempt: body.attempt_id, message: undefined });
-      } else if (!round.stopRequested && ["complete", "timed_out", "resetting", "stopped"].includes(body.status) &&
-                 /^ep_[a-z0-9_-]+$/i.test(body.episode_id || "")) {
-        Object.assign(patch, { phase: "recording", episodeId: body.episode_id, recordingSince: now });
-      } else if (["error", "failed", "stopped", "safety_aborted", "disconnected"].includes(body.status) ||
-                 now - (round.sentAt || now) > 180_000 && body.status === "idle") {
-        cancelRun(patch, "The BluPe attempt ended before a replay was available. Stakes returned.");
+      } else {
+        const approach = body.provider?.display_name || body.provider?.model;
+        if (typeof approach === "string" && approach.trim()) patch.approach = approach.trim().slice(0, 128);
+        if (REMOTE_ACTIVE.has(body.status)) {
+          Object.assign(patch, { phase: body.status, attempt: body.attempt_id, message: undefined });
+        } else if (!round.stopRequested && ["complete", "timed_out", "resetting", "stopped"].includes(body.status) &&
+                   /^ep_[a-z0-9_-]+$/i.test(body.episode_id || "")) {
+          Object.assign(patch, { phase: "recording", episodeId: body.episode_id, recordingSince: now, feed: undefined });
+        } else if (["error", "failed", "stopped", "safety_aborted", "disconnected"].includes(body.status) ||
+                   now - (round.sentAt || now) > 180_000 && body.status === "idle") {
+          cancelRun(patch, "The BluPe attempt ended before a replay was available. Stakes returned.");
+        }
       }
     }
   } catch (error) {

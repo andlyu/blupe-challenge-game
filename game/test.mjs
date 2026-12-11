@@ -19,9 +19,9 @@ function start() {
       bind: (...args) => ({ run: async () => ({ meta: statement.run(...args) }) })
     };
   } } };
-  async function request(cookie, input) {
+  async function request(cookie, input, requestOrigin = origin) {
     const pending = [];
-    const headers = { Origin: origin, ...(cookie ? { Cookie: cookie } : {}) };
+    const headers = { Origin: requestOrigin, ...(cookie ? { Cookie: cookie } : {}) };
     if (input) headers["Content-Type"] = "application/json";
     const response = await worker.fetch(new Request(origin + "/api/game", {
       headers, method: input ? "POST" : "GET", body: input ? JSON.stringify({ id: crypto.randomUUID(), ...input }) : undefined
@@ -49,7 +49,7 @@ function start() {
     edit(state);
     sqlite.prepare("UPDATE game_room SET revision = revision + 1, state = ? WHERE id = 1").run(JSON.stringify(state));
   }
-  return { request, player, round, bet, inject };
+  return { request, player, round, bet, inject, env };
 }
 
 test("anonymous read, player grant, two-sided qualification, removal and hardware boundary", async () => {
@@ -110,4 +110,90 @@ test("one veto keeps an Unclear ruling a win for No", async () => {
   assert.equal((await request(one)).data.rounds[0].final, "no");
   assert.equal((await request(two)).data.player.balance, 110);
   assert.equal((await request(one)).data.player.balance, 90);
+});
+
+test("simultaneous retries with the same bet ID spend chips once", async () => {
+  const { request, player, round } = start();
+  const one = await player("One");
+  const first = await round(one);
+  const input = { action: "bet", id: crypto.randomUUID(), round: first, side: "yes", amount: 35 };
+  const responses = await Promise.all([request(one, input), request(one, input)]);
+  assert.deepEqual(responses.map(({ response }) => response.status), [200, 200]);
+  const { data } = await request(one);
+  assert.equal(data.player.balance, 65);
+  assert.equal(data.rounds[0].totals.yes, 35);
+});
+
+test("an off-origin request cannot mutate a joined player's stake", async () => {
+  const { request, player, round } = start();
+  const one = await player("One");
+  const first = await round(one);
+  const response = await request(one, { action: "bet", round: first, side: "yes", amount: 10 }, "https://other.example.test");
+  assert.equal(response.response.status, 403);
+  const { data } = await request(one);
+  assert.equal(data.player.balance, 100);
+  assert.equal(data.rounds[0].totals.yes, 0);
+});
+
+test("runner session, archive fallback and live review use the matched attempt", async context => {
+  const { request, player, round, bet, inject, env } = start();
+  const one = await player("One");
+  const two = await player("Two");
+  const first = await round(one);
+  await bet(one, first, "yes", 4);
+  await bet(two, first, "no", 6);
+  Object.assign(env, { BLUPE_RUNNER_ORIGIN: "https://runner.example.test", BLUPE_ROBOT_ID: "yam-live",
+    BLUPE_PROVIDER: "fixture", BLUPE_POLICY_MODEL: "fixture-model", BLUPE_EXECUTOR: "controller", GEMINI_API_KEY: "fixture-key" });
+  let phase = "running";
+  let callsToRun = 0, archive = 0;
+  context.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname === "/api/session") return Response.json({
+      csrf: "fixture", simulation: false, robot_id: "yam-live", cameras: ["top"]
+    }, { headers: { "set-cookie": "visitor=fixture; Path=/" } });
+    if (url.pathname === "/api/run") {
+      callsToRun++;
+      assert.equal(init.headers.Cookie, "visitor=fixture");
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.runner_name, "One");
+      assert.equal(payload.email_run_video, false);
+      assert.equal(payload.executor, "controller");
+      assert.equal(payload.controller_model, "fixture-model");
+      return Response.json({ status: "queued", attempt_id: "fixture-1" });
+    }
+    if (url.pathname === "/api/status") return Response.json({ status: phase,
+      attempt_id: "fixture-1", episode_id: "ep_fixture", provider: { display_name: "Fixture approach" } });
+    if (url.pathname === "/api/past-runs") {
+      if (url.searchParams.has("preview")) return Response.json({ runs: [] });
+      archive++;
+      return Response.json({ runs: [{ episode_id: "ep_fixture",
+        video_url: "https://huggingface.co/datasets/andlyu/Public-YAM-runs/resolve/main/videos/ep_fixture.mp4" }] });
+    }
+    if (url.hostname === "huggingface.co") return new Response(new Uint8Array([0, 1]), {
+      headers: { "content-type": "video/mp4", "content-length": "2" }
+    });
+    if (url.pathname.includes(":generateContent")) return Response.json({ modelVersion: "gemini-3.8-flash",
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
+        verdict: "yes", reason: "The fixture qualified.", evidence: "Test evidence at 00:01."
+      }) }] } }] });
+    assert.fail("Unexpected fixture request " + url.pathname);
+  });
+  assert.equal((await request(one, { action: "start", round: first })).response.status, 200);
+  const tick = async () => {
+    inject(state => { state.rounds[0].nextCheck = 0; });
+    await request();
+  };
+  await tick();
+  phase = "complete";
+  await tick();
+  assert.equal((await request()).data.rounds[0].feed, undefined);
+  await tick();
+  inject(state => { state.rounds[0].nextCheck = 0; });
+  const result = await request();
+  assert.equal(result.data.rounds[0].phase, "review");
+  assert.equal(result.data.rounds[0].verdict, "yes");
+  assert.equal(result.data.rounds[0].approach, "Fixture approach");
+  assert.equal(result.data.rounds[0].episodeId, "ep_fixture");
+  assert.equal(callsToRun, 1);
+  assert.equal(archive, 1);
 });

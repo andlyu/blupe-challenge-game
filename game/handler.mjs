@@ -96,7 +96,7 @@ export default {
       if (url.pathname === "/api/feed" && request.method === "GET") {
         const { state } = await readRoom(env.DB);
         const round = state.rounds.find(item => item.id === url.searchParams.get("round"));
-        if (!round?.feed || !round.remote || !REMOTE_ACTIVE.has(round.phase)) return new Response(null, { status: 404 });
+        if (!round?.feed || !round.remote || round.phase !== "running") return new Response(null, { status: 404 });
         const source = `${blupeOrigin(env)}/api/monitor/cameras/${encodeURIComponent(round.remote.camera)}`;
         const result = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(8_000),
           headers: { Cookie: round.remote.cookie, "X-Blupe-Robot": env.BLUPE_ROBOT_ID } });
@@ -105,15 +105,17 @@ export default {
       }
       const hash = await playerSession(request);
       if (request.method === "GET") {
-        const { state } = await readRoom(env.DB);
-        const player = hash ? state.players.find(member => member.hash === hash) : null;
-        const now = Date.now();
+        let { state } = await readRoom(env.DB);
+        let now = Date.now();
         const active = state.rounds.find(round => ACTIVE.has(round.phase));
         if (active?.phase === "judging" && active.nextCheck <= now) {
           await advanceRound(env, now);
+          ({ state } = await readRoom(env.DB));
+          now = Date.now();
         } else if (active) {
           ctx.waitUntil(advanceRound(env, now).catch(() => {}));
         }
+        const player = hash ? state.players.find(member => member.hash === hash) : null;
         if (player && env.GEMINI_API_KEY && wantsSuggestions(state, now)) {
           ctx.waitUntil(fillSuggestions(env, now).catch(() => {}));
         }

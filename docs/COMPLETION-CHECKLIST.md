@@ -161,7 +161,7 @@ below; underlying model/checkpoint selections remain separate metadata.
 
 ## Completion requirements
 
-- [ ] A usable website exists, with an associated repository containing the
+- [x] A usable website exists, with an associated repository containing the
   website's source code. Record both links and the deployed source revision.
 - [ ] Everything in the playground demo is public by default, including the
   website, source repository, runs/results, live demos, recordings, replays/history,
@@ -477,6 +477,13 @@ Leave unmet or unverified items unchecked and report gaps and explicit exception
 before any completion claim.
 
 ## Integration and evidence
+
+### December 11, 2026 public game deployment
+
+- [Public game](https://blupe-challenge-game.andlyu.chatgpt.site) and [MIT-licensed source](https://github.com/andlyu/blupe-challenge-game). First deployed source revision `eb4848f72dbc6001453852e19c2c0f95452345b5`.
+- Opened the deployed game without signing in. The public board and history rendered. The Join Game dialog showed editable name and email, private email notice, and the 100-chip starting grant. Offline Worker tests cover two-sided queue admission, refund, veto, once-only payout, and replayed or off-origin bet requests.
+- The selected judge is `gemini-3.8-flash`, matching the prior 416-video BluPe scoring receipt. The deployed-source judge path returned a structured result with an evidence reference for [a previously published tape-placement replay](https://huggingface.co/datasets/andlyu/Public-YAM-runs/resolve/main/previews/ep_06452df74f1b4fa9.mp4) using the existing Google service configuration.
+- Physical acceptance is pending. YAM1 reported disconnected and disabled, and its normal operator status connection timed out. The live site's hardware launch awaits a selected runner and station configuration. Physical timing, the fresh live camera feed, new replay, and end-to-end settlement remain open.
 
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
