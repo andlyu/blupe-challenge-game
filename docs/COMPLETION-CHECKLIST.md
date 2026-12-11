@@ -498,6 +498,10 @@ before any completion claim.
 - A two-browser fixture verified an open opposite seat and “Waiting for players” for a lone joined player. Both players saw the other's display name after a second join. A 390 px browser check showed the seats above and below the Observer area. The public anonymous API returned only the seat count. Eleven Worker tests passed.
 - This release verified seating and existing spectator playback. Physical trial acceptance remains open.
 
+### December 11, 2026 four-sided seating layout
+
+- Public revision `caa2c6e9d6e15b8e487ba5ba65d1e1735c452a4e` displayed four seat banks and the live 1920×1080 Robo-house Observer view. An isolated four-player browser fixture confirmed seats on all sides at desktop width and above and below the screen at 390 px, with zero horizontal overflow. A lone test player saw their own seat and “Waiting for players.” Eleven Worker tests passed. No physical run was part of this check.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
