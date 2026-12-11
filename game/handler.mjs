@@ -106,7 +106,7 @@ export default {
         const round = state.rounds.find(item => item.id === url.searchParams.get("round"));
         if (!round?.feed || !round.remote || round.phase !== "running") return new Response(null, { status: 404 });
         const source = `${blupeOrigin(env)}/api/monitor/cameras/${encodeURIComponent(round.remote.camera)}`;
-        const result = await fetch(source, { redirect: "error", signal: deadlineSignal(8_000),
+        const result = await fetch(source, { redirect: "manual", signal: AbortSignal.timeout(8_000),
           headers: { Cookie: round.remote.cookie, "X-Blupe-Robot": round.remote.robotId } });
         if (!result.ok || !result.headers.get("content-type")?.startsWith("image/")) return new Response(null, { status: 503 });
         return new Response(result.body, { headers: { "Content-Type": result.headers.get("content-type"), "Cache-Control": "no-store" } });

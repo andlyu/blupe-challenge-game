@@ -26,13 +26,6 @@ function blupeOrigin(env) {
   return url.origin;
 }
 
-function deadlineSignal(ms) {
-  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
-  const controller = new AbortController();
-  setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), ms);
-  return controller.signal;
-}
-
 async function runnerRequest(env, path, session, payload, robotId = session?.robotId) {
   const origin = blupeOrigin(env);
   const headers = { Accept: "application/json" };
@@ -46,7 +39,7 @@ async function runnerRequest(env, path, session, payload, robotId = session?.rob
   }
   const result = await fetch(origin + path, {
     method: post ? "POST" : "GET", headers: new Headers(headers), redirect: "manual", cache: "no-store",
-    body: post ? JSON.stringify(payload) : undefined, signal: deadlineSignal(12_000)
+    body: post ? JSON.stringify(payload) : undefined, signal: AbortSignal.timeout(12_000)
   });
   if (!result.ok) {
     const error = new Error(`BluPe returned HTTP ${result.status}`);
@@ -95,12 +88,10 @@ async function selectRobots(env, now) {
     robotCache.set(origin, { value, until: now + 15_000 });
     return value;
   } catch (error) {
-    if (!Number.isInteger(error?.status)) console.error("BluPe public roster", error?.name, String(error?.message).slice(0, 220));
     const rosterStatus = Number.isInteger(error?.status) ? `http-${error.status}`
       : error?.name === "TimeoutError" ? "timeout" : error instanceof SyntaxError ? "invalid-response" : "unreachable";
     const robots = (cached?.value.robots ?? KNOWN_YAMS).map(robot => ({ ...robot, connected: null }));
-    const rosterDiagnostic = rosterStatus === "unreachable" ? String(error?.message ?? "").replace(/[^a-z0-9 .,:_/()'-]/gi, "").slice(0, 130) : undefined;
-    const value = { robots, rosterStatus, rosterDiagnostic };
+    const value = { robots, rosterStatus };
     robotCache.set(origin, { value, until: now + 5_000 });
     return value;
   }
@@ -137,10 +128,10 @@ async function controllerChoices(env, robot, now) {
 }
 
 async function launchCatalog(env, now, includeControllers) {
-  const { robots, rosterStatus, rosterDiagnostic } = await selectRobots(env, now);
+  const { robots, rosterStatus } = await selectRobots(env, now);
   const direct = env.BLUPE_RUNNER_ORIGIN && includeControllers
     ? (await Promise.all(robots.map(robot => controllerChoices(env, robot, now)))).flat() : [];
-  return { robots, rosterStatus, rosterDiagnostic, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
+  return { robots, rosterStatus, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
 }
 
 function launchSelection(input, catalog) {
@@ -191,12 +182,12 @@ async function gemini(env, parts, schema, timeout = 50_000) {
   const requested = env.GEMINI_JUDGE_MODEL || JUDGE_MODEL;
   if (!/^[a-z0-9.-]+$/i.test(requested)) throw new Error("Invalid Gemini model ID");
   const response = await fetch(`${GOOGLE}/v1beta/models/${requested}:generateContent`, {
-    method: "POST",
+    method: "POST", redirect: "manual",
     headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({ contents: [{ role: "user", parts }],
       generationConfig: { temperature: 0.1, maxOutputTokens: 4096,
         responseFormat: { text: { mimeType: "APPLICATION_JSON", schema } } } }),
-    signal: deadlineSignal(timeout)
+    signal: AbortSignal.timeout(timeout)
   });
   if (!response.ok) throw new Error(`Gemini returned HTTP ${response.status}`);
   const result = await response.json();
@@ -225,7 +216,7 @@ async function fetchReplay(url, deadline, headers) {
   let archiveMp4 = fromArchive && original.pathname.endsWith(".mp4");
   for (let redirects = 0; redirects <= 4; redirects++) {
     const response = await fetch(source, {
-      headers, redirect: "manual", signal: deadlineSignal(judgeTimeLeft(deadline))
+      headers, redirect: "manual", signal: AbortSignal.timeout(judgeTimeLeft(deadline))
     });
     if (![301, 302, 303, 307, 308].includes(response.status)) return { response, archiveMp4 };
     const location = response.headers.get("location");
@@ -269,7 +260,7 @@ async function uploadReplay(body, env, size, deadline, onFile) {
   // https://ai.google.dev/gemini-api/docs/video-understanding
   const headers = { "x-goog-api-key": env.GEMINI_API_KEY };
   const start = await fetch(`${GOOGLE}/upload/v1beta/files`, {
-    method: "POST", redirect: "error", signal: deadlineSignal(judgeTimeLeft(deadline)),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(judgeTimeLeft(deadline)),
     headers: { ...headers, "Content-Type": "application/json", "X-Goog-Upload-Protocol": "resumable",
       "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(size),
       "X-Goog-Upload-Header-Content-Type": REPLAY_MIME },
@@ -286,12 +277,12 @@ async function uploadReplay(body, env, size, deadline, onFile) {
   // https://developers.cloudflare.com/workers/runtime-apis/request/#set-the-content-length-header
   const { readable, writable } = new FixedLengthStream(size);
   const transfer = new AbortController();
-  const signal = AbortSignal.any([transfer.signal, deadlineSignal(judgeTimeLeft(deadline))]);
+  const signal = AbortSignal.any([transfer.signal, AbortSignal.timeout(judgeTimeLeft(deadline))]);
   const pump = body.pipeTo(writable, { signal });
   let file;
   try {
     const [receipt] = await Promise.all([fetch(uploadUrl, {
-      method: "POST", redirect: "error", signal, body: readable, duplex: "half",
+      method: "POST", redirect: "manual", signal, body: readable, duplex: "half",
       headers: { "Content-Length": String(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" }
     }).then(async response => {
       if (!response.ok) throw new Error(`Gemini upload failed (HTTP ${response.status})`);
@@ -317,7 +308,7 @@ async function uploadReplay(body, env, size, deadline, onFile) {
       throw new Error("Gemini could not prepare the uploaded replay");
     }
     await new Promise(resolve => setTimeout(resolve, 1_500));
-    const status = await fetch(resource, { headers, redirect: "error", signal: deadlineSignal(judgeTimeLeft(deadline)) });
+    const status = await fetch(resource, { headers, redirect: "manual", signal: AbortSignal.timeout(judgeTimeLeft(deadline)) });
     if (!status.ok) throw new Error(`Gemini file status failed (HTTP ${status.status})`);
     file = await status.json();
   }
@@ -395,8 +386,8 @@ async function judge(round, env) {
   } finally {
     if (uploaded) {
       // Files also expire automatically if best-effort cleanup fails.
-      const deleted = await fetch(uploaded.resource, { method: "DELETE", redirect: "error",
-        headers: { "x-goog-api-key": env.GEMINI_API_KEY }, signal: deadlineSignal(5_000) }).catch(() => null);
+      const deleted = await fetch(uploaded.resource, { method: "DELETE", redirect: "manual",
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY }, signal: AbortSignal.timeout(5_000) }).catch(() => null);
       if (deleted?.ok || deleted?.status === 404) uploaded.media.cleanup = "deleted";
     }
   }

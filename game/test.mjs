@@ -147,6 +147,7 @@ test("runner session, archive fallback and live review use the matched attempt",
   let callsToRun = 0, archive = 0;
   context.mock.method(globalThis, "fetch", async (input, init) => {
     const url = new URL(input);
+    assert.equal(init.redirect, "manual", "Outbound redirects require an explicit destination check");
     if (url.pathname === "/api/robots") return Response.json({ robots: [{ id: "yam-1", name: "YAM", hardware: "yam", connected: true }] });
     if (url.pathname === "/api/session") return Response.json({
       csrf: "fixture", simulation: false, robot_id: "yam-1", cameras: ["top"]
