@@ -35,7 +35,7 @@ function start() {
     return response.headers.get("set-cookie").split(";")[0];
   }
   async function round(cookie) {
-    const { response } = await request(cookie, { action: "propose", task: "tray", setup: "A block next to a tray.", question: "Will the block end fully inside the tray?" });
+    const { response } = await request(cookie, { action: "propose", task: "tray", setup: "A block next to a tray.", question: "Will the block end fully inside the tray?", robotId: "yam-1", policyId: "claude-opus-5-5", duration: 300 });
     assert.equal(response.status, 200);
     return (await request(cookie)).data.rounds.at(-1).id;
   }
@@ -142,14 +142,14 @@ test("runner session, archive fallback and live review use the matched attempt",
   const first = await round(one);
   await bet(one, first, "yes", 4);
   await bet(two, first, "no", 6);
-  Object.assign(env, { BLUPE_RUNNER_ORIGIN: "https://runner.example.test", BLUPE_ROBOT_ID: "yam-live",
-    BLUPE_PROVIDER: "fixture", BLUPE_POLICY_MODEL: "fixture-model", BLUPE_EXECUTOR: "controller", GEMINI_API_KEY: "fixture-key" });
+  Object.assign(env, { BLUPE_RUNNER_ORIGIN: "https://runner.example.test", GEMINI_API_KEY: "fixture-key" });
   let phase = "running";
   let callsToRun = 0, archive = 0;
   context.mock.method(globalThis, "fetch", async (input, init) => {
     const url = new URL(input);
+    if (url.pathname === "/api/robots") return Response.json({ robots: [{ id: "yam-1", name: "YAM", hardware: "yam", connected: true }] });
     if (url.pathname === "/api/session") return Response.json({
-      csrf: "fixture", simulation: false, robot_id: "yam-live", cameras: ["top"]
+      csrf: "fixture", simulation: false, robot_id: "yam-1", cameras: ["top"]
     }, { headers: { "set-cookie": "visitor=fixture; Path=/" } });
     if (url.pathname === "/api/run") {
       callsToRun++;
@@ -157,10 +157,13 @@ test("runner session, archive fallback and live review use the matched attempt",
       const payload = JSON.parse(init.body);
       assert.equal(payload.runner_name, "One");
       assert.equal(payload.email_run_video, false);
-      assert.equal(payload.executor, "controller");
-      assert.equal(payload.controller_model, "fixture-model");
+      assert.equal(payload.provider, "anthropic");
+      assert.equal(payload.model, "claude-opus-5-5");
+      assert.equal(payload.run_duration_s, 300);
+      assert.equal(payload.api_key, "fixture-runner-key");
       return Response.json({ status: "queued", attempt_id: "fixture-1" });
     }
+    if (url.pathname === "/api/status" && !callsToRun) return Response.json({ status:"stopped", attempt_id:"prior-fixture" });
     if (url.pathname === "/api/status") return Response.json({ status: phase,
       attempt_id: "fixture-1", episode_id: "ep_fixture", provider: { display_name: "Fixture approach" } });
     if (url.pathname === "/api/past-runs") {
@@ -178,7 +181,7 @@ test("runner session, archive fallback and live review use the matched attempt",
       }) }] } }] });
     assert.fail("Unexpected fixture request " + url.pathname);
   });
-  assert.equal((await request(one, { action: "start", round: first })).response.status, 200);
+  assert.equal((await request(one, { action: "start", round: first, providerKey: "fixture-runner-key" })).response.status, 200);
   const tick = async () => {
     inject(state => { state.rounds[0].nextCheck = 0; });
     await request();
@@ -194,6 +197,40 @@ test("runner session, archive fallback and live review use the matched attempt",
   assert.equal(result.data.rounds[0].verdict, "yes");
   assert.equal(result.data.rounds[0].approach, "Fixture approach");
   assert.equal(result.data.rounds[0].episodeId, "ep_fixture");
+  assert.equal(result.data.rounds[0].duration, 300);
+  assert.ok(!JSON.stringify(result.data).includes("fixture-runner-key"));
   assert.equal(callsToRun, 1);
   assert.equal(archive, 1);
+});
+
+test("proposal choices use the current BluPe catalog and fix the provider's duration before betting", async context => {
+  const { request, player, env } = start();
+  const one = await player("One");
+  env.BLUPE_RUNNER_ORIGIN = "https://catalog.example.test";
+  context.mock.method(globalThis, "fetch", async input => {
+    const url = new URL(input);
+    if (url.pathname === "/api/robots") return Response.json({robots:[
+      { id:"yam-1", name:"YAM", hardware:"yam", connected:true },
+      { id:"fixture-sim", name:"Simulation", hardware:"simulation", connected:true }
+    ]});
+    if (url.pathname === "/api/session") return Response.json({
+      robot_id:"yam-1", simulation:false, csrf:"fixture", cameras:["top"],
+      controller_models:{dream_one:{available:true,label:"Dream-1 beta",provider:"dream",model:"dream-one"}},
+      configured_providers:{dream:{default_run_duration_s:120,max_run_duration_s:1200}}
+    }, {headers:{"set-cookie":"visitor=fixture; Path=/"}});
+    assert.fail("Unexpected catalog action " + url.pathname);
+  });
+  const { data } = await request(one);
+  assert.deepEqual(data.launchOptions.robots.map(robot => robot.id), ["yam-1"]);
+  const direct = data.launchOptions.policies.find(policy => policy.id === "controller:yam-1:dream_one");
+  assert.equal(direct.defaultDuration, 120);
+  assert.equal(direct.maxDuration, 1200);
+  const proposal = { action:"propose", task:"tray", setup:"In the fixture.", question:"Finish inside the tray?",
+    robotId:"yam-1", policyId:direct.id, duration:1200 };
+  assert.equal((await request(one, {...proposal,duration:1260})).response.status, 400);
+  assert.equal((await request(one, {...proposal,robotId:"fixture-sim"})).response.status, 400);
+  assert.equal((await request(one, proposal)).response.status, 200);
+  const published = (await request()).data.rounds[0];
+  assert.equal(published.duration,1200);
+  assert.equal(published.policyLabel,"Dream-1 beta");
 });

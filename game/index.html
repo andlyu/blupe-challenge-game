@@ -52,11 +52,30 @@
   </dialog>
   <dialog id="proposal-dialog">
     <form id="proposal-form">
-      <h2>Propose a challenge</h2>
-      <label>Robot task<select name="task" id="tasks" required></select></label>
-      <label>Starting setup<input name="setup" required maxlength="160" placeholder="A block is beside the tray"></label>
-      <label>Yes or no question<input name="question" required maxlength="160" placeholder="Will the robot leave the block fully in the tray?"></label>
-      <div class="controls"><button class="quiet" type="button" data-close="proposal-dialog">Cancel</button><button type="submit">Post proposal</button></div>
+      <h2 id="proposal-title">Propose a challenge</h2>
+      <p id="proposal-summary" hidden></p>
+      <div class="launch-fields">
+        <label>Robot<select name="robotId" id="proposal-robot" required></select></label>
+        <label>Runner<select name="policyId" id="proposal-policy" required></select></label>
+        <label>Duration in minutes<input name="durationMinutes" id="proposal-duration" type="number" min="1" max="10" step="1" value="5" required></label>
+      </div>
+      <p id="launch-option-status" role="status">Loading robot and runner options…</p>
+      <fieldset id="proposal-details">
+        <label>Robot task<select name="task" id="tasks" required></select></label>
+        <label>Starting setup<input name="setup" required maxlength="160" placeholder="A block is beside the tray"></label>
+        <label>Yes or no question<input name="question" required maxlength="160" placeholder="Will the robot leave the block fully in the tray?"></label>
+      </fieldset>
+      <p id="proposal-error" class="form-error" role="alert" hidden></p>
+      <div class="controls"><button class="quiet" type="button" data-close="proposal-dialog">Cancel</button><button type="submit" id="post-proposal" disabled>Post proposal</button></div>
+    </form>
+  </dialog>
+  <dialog id="runner-key-dialog">
+    <form id="runner-key-form" autocomplete="off">
+      <h2>Start the round</h2>
+      <p>The game passes this key to the BluPe runner to launch this round.</p>
+      <label>Runner API key<input id="runner-api-key" type="password" required autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <p id="runner-key-error" class="form-error" role="alert" hidden></p>
+      <div class="controls"><button class="quiet" type="button" data-close="runner-key-dialog">Cancel</button><button type="submit">Run on BluPe</button></div>
     </form>
   </dialog>
 </body>

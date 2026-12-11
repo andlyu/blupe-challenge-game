@@ -64,31 +64,37 @@ function finishReview(state, now) {
   }
 }
 
-function newProposal(state, input, creator, id, now) {
+function newProposal(state, input, creator, id, now, launch) {
   if (!Object.hasOwn(TASKS, input.task)) throw new GameError("Select a supported task.");
   const round = {
     id, creator, task: input.task, question: textField(input.question, 160, "a success rule"),
-    setup: textField(input.setup, 160, "a starting setup"), phase: "open", bets: [],
+    setup: textField(input.setup, 160, "a starting setup"), phase: "open", bets: [], launch,
     rank: Math.max(0, ...state.rounds.map(item => item.rank)) + 1, addedAt: now
   };
   state.rounds.push(round);
 }
 
-function change(state, player, input, now, id) {
+function change(state, player, input, now, id, launch) {
   if (input.action === "propose") {
     if (state.rounds.filter(round => round.creator === player.id).length >= 10) {
       throw new GameError("You’ve used your ten proposal slots.");
     }
-    newProposal(state, input, player.id, id, now);
+    newProposal(state, input, player.id, id, now, launch);
     return;
   }
   const round = state.rounds.find(item => item.id === input.round);
   if (!round) throw new GameError("Challenge unavailable.", 404);
-  if (input.action === "bet") {
+  if (input.action === "configure") {
+    if (round.phase !== "open" || round.bets.length || round.launch) {
+      throw new GameError("This proposal's run settings are already fixed.");
+    }
+    round.launch = launch;
+  } else if (input.action === "bet") {
     const amount = input.amount;
     if (round.phase !== "open" || !["yes", "no"].includes(input.side) || !Number.isSafeInteger(amount) || amount < 1) {
       throw new GameError("Choose a side and a whole number of chips on an open challenge.");
     }
+    if (!round.launch) throw new GameError("Choose the run settings before betting.");
     if (balance(state, player.id) < amount) throw new GameError("You don’t have that many chips available.");
     const bet = round.bets.find(item => item.playerId === player.id);
     if (bet && bet.side !== input.side) throw new GameError("Your chips are already on the other side.");
@@ -103,11 +109,13 @@ function change(state, player, input, now, id) {
     round.rank = Math.min(...state.rounds.map(item => item.rank)) - 1;
   } else if (input.action === "start") {
     if (!qualifies(round)) throw new GameError("This challenge needs bets on both sides.");
+    if (!round.launch) throw new GameError("Create a new proposal with a robot, runner, and time limit.");
     if (state.rounds.some(item => ACTIVE.has(item.phase))) throw new GameError("Finish the active run first.");
     round.phase = "starting";
     round.runnerId = player.id;
     round.runnerName = player.name;
     round.requestedAt = now;
+    round.nextCheck = now + 35_000;
   } else if (input.action === "override") {
     if (round.phase !== "review" || round.override || now >= round.reviewEnds) {
       throw new GameError("The override window has closed.");
@@ -124,14 +132,18 @@ function change(state, player, input, now, id) {
   }
 }
 
-function projection(state, player, now, readiness) {
+function projection(state, player, now, readiness, launchOptions) {
   return {
-    now, ready: readiness, judge: JUDGE_MODEL,
+    now, ready: readiness, judge: JUDGE_MODEL, launchOptions,
     player: player ? { name: player.name, balance: balance(state, player.id) } : null,
     tasks: Object.entries(TASKS).map(([id, task]) => ({ id, label: task.label })),
     rounds: state.rounds.map(round => ({
       id: round.id, task: TASKS[round.task].label, question: round.question, setup: round.setup,
-      phase: round.phase, qualified: qualifies(round), rank: round.rank, totals: totals(round), duration: RUN_DURATION,
+      phase: round.phase, qualified: qualifies(round), rank: round.rank, totals: totals(round),
+      robotId: round.launch?.robotId, robotLabel: round.launch?.robotLabel,
+      policyId: round.launch?.policyId, policyLabel: round.launch?.policyLabel,
+      requiresKey: round.launch?.requiresKey, duration: round.launch?.duration,
+      needsSettings: round.phase === "open" && !round.launch && round.bets.length === 0,
       stake: player ? round.bets.find(bet => bet.playerId === player.id)?.amount ?? 0 : 0,
       side: player ? round.bets.find(bet => bet.playerId === player.id)?.side ?? null : null,
       runner: round.runnerName, approach: round.approach, station: round.station, episodeId: round.episodeId,

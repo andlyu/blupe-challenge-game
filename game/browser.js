@@ -8,6 +8,8 @@ const stages = {
   recording: "Preparing the replay", judging: "Gemini is judging the replay", review: "Verdict review"
 };
 let game, lastProjection = "", serverOffset = 0, refreshing = false;
+let lastLaunchOptions = "", submittingProposal = false;
+let pendingKeyRound = null, configuringRound = null;
 const amount = new Map();
 let feedTick = 0;
 
@@ -29,18 +31,32 @@ function button(action, id, text, quiet = false) {
   return `<button type="button" data-action="${action}" data-round="${escaped(id)}"${quiet ? ' class="quiet"' : ""}>${text}</button>`;
 }
 
+function launchSettings(round) {
+  const duration = Number.isSafeInteger(round.duration) && round.duration > 0
+    ? (round.duration % 60 === 0 ? `${round.duration / 60} min` : `${round.duration} sec`) : null;
+  const settings = [
+    ["Robot", round.robotLabel || round.robotId],
+    ["Runner", round.policyLabel || round.policyId],
+    ["Duration", duration]
+  ].filter(([, value]) => value);
+  return settings.length ? `<dl class="run-settings">${settings.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${escaped(value)}</dd></div>`).join("")}</dl>` : "";
+}
+
 function roundCard(round, queue, active) {
   const actions = game.player && round.phase === "open";
   const stake = round.stake ? `<p>Your stake: ${round.stake} chips on ${round.side.toUpperCase()}</p>` : "";
-  const choice = actions ? `<div class="controls">
+  const choice = actions && !round.needsSettings ? `<div class="controls">
     <input type="number" min="1" max="10000" step="1" aria-label="Chips to stake" data-chips="${escaped(round.id)}" value="${escaped(amount.get(round.id) ?? 5)}">
     ${button("yes", round.id, "Bet Yes", round.side === "no")}${button("no", round.id, "Bet No", round.side === "yes")}
     ${queue ? button("prioritize", round.id, "Move first", true) : ""}
     ${button("remove", round.id, "Remove", true)}
     ${queue && game.ready && !active ? button("start", round.id, "Run on BluPe") : ""}
     </div>` : "";
-  return `<article class="card"><h3>${escaped(round.question)}</h3><p>${escaped(round.task)} · ${escaped(round.setup)} · ${round.duration}s run limit</p>
-    <p class="tally">YES ${round.totals.yes} · NO ${round.totals.no} chips</p>${stake}${choice}</article>`;
+  const settings = round.needsSettings
+    ? `<p>Choose a robot, runner, and duration to open betting.</p>${actions ? `<div class="controls">${button("configure", round.id, "Choose run settings")}${button("remove", round.id, "Remove", true)}</div>` : ""}`
+    : `${launchSettings(round)}<p class="tally">YES ${round.totals.yes} · NO ${round.totals.no} chips</p>${stake}${choice}`;
+  return `<article class="card"><h3>${escaped(round.question)}</h3><p>${escaped(round.task)} · ${escaped(round.setup)}</p>${settings}</article>`;
 }
 
 function activeCard(round) {
@@ -54,7 +70,7 @@ function activeCard(round) {
     ${game.player && !round.override ? button("override", round.id, "Propose override") : ""}
     ${game.player && round.override && !round.override.mine && !round.veto ? button("veto", round.id, "Block override") : ""}` : "";
   return `<h3>${escaped(round.question)}</h3><p>${[stages[round.phase],round.runner,round.approach,round.station].filter(Boolean).map(escaped).join(" · ")}</p>
-    <p>${escaped(round.message)}</p>${media}${result}${review}
+    ${launchSettings(round)}<p>${escaped(round.message)}</p>${media}${result}${review}
     ${round.canStop ? button("stop", round.id, "Stop run", true) : ""}`;
 }
 
@@ -83,6 +99,7 @@ function render() {
     '<p class="placeholder">No open proposals.</p>';
   byId("history").innerHTML = history.map(round => `<article class="card"><h3>${escaped(round.question)}</h3>
     <p>${round.final ? "Final: " + round.final.toUpperCase() : "Canceled"} · ${escaped(round.message || round.reason || "")}</p>
+    ${launchSettings(round)}
     ${round.runner ? `<p>${[round.runner,round.approach,round.station,round.episodeId].filter(Boolean).map(escaped).join(" · ")}</p>` : ""}
     ${round.verdict ? `<p>Gemini: ${escaped(round.verdict)}${round.override ? " · Override " + (round.veto ? "blocked" : "accepted") : ""}</p>` : ""}
     ${round.paid ? `<p>Your payout: ${round.paid} chips</p>` : ""}
@@ -102,6 +119,71 @@ function tick() {
   }
 }
 
+function fillSelect(select, items, placeholder) {
+  const previous = select.value;
+  const firstLoad = !select.options.length;
+  const prompt = new Option(placeholder, "");
+  prompt.disabled = true;
+  select.replaceChildren(prompt);
+  for (const item of items) {
+    const label = item.label || item.id;
+    const suffix = item.connected === false ? " (offline)" : item.requiresKey ? " (API key at launch)" : "";
+    select.add(new Option(label + suffix, item.id));
+  }
+  select.disabled = items.length === 0;
+  if (items.some(item => item.id === previous)) select.value = previous;
+  else select.value = firstLoad ? items.find(item => item.connected !== false)?.id || items[0]?.id || "" : "";
+}
+
+function updateProposalSubmit() {
+  const robot = byId("proposal-robot");
+  const policy = byId("proposal-policy");
+  byId("post-proposal").disabled = submittingProposal || robot.disabled || policy.disabled || !robot.value || !policy.value;
+}
+
+function updateProposalDuration() {
+  const launchOptions = game?.launchOptions;
+  const policy = launchOptions?.policies.find(item => item.id === byId("proposal-policy").value);
+  const bounds = launchOptions?.duration;
+  if (!bounds) return;
+  const duration = byId("proposal-duration");
+  const min = bounds.min / 60;
+  const max = Math.min(bounds.max, policy?.maxDuration ?? bounds.max) / 60;
+  const defaultMinutes = Math.max(min, Math.min(max, (policy?.defaultDuration ?? bounds.default) / 60));
+  duration.min = min;
+  duration.max = max;
+  duration.step = (bounds.step ?? 60) / 60;
+  if (!duration.value || duration.valueAsNumber < min || duration.valueAsNumber > max || duration.value === duration.defaultValue) {
+    duration.value = defaultMinutes;
+  }
+  duration.defaultValue = defaultMinutes;
+}
+
+function updateProposalPolicies() {
+  const launchOptions = game?.launchOptions;
+  const robots = launchOptions?.robots ?? [];
+  const robot = robots.find(item => item.id === byId("proposal-robot").value);
+  const policies = (launchOptions?.policies ?? []).filter(policy => !policy.robotIds || policy.robotIds.includes(robot?.id));
+  fillSelect(byId("proposal-policy"), policies, "Choose a runner");
+  const status = byId("launch-option-status");
+  status.textContent = !launchOptions ? "Robot and runner options are unavailable."
+    : !robots.length ? "No BluPe robots are available to select."
+    : robot && !policies.length ? "No runners are available for the selected robot."
+    : robot?.connected === false ? "This robot is offline. You can post the proposal and launch when it reconnects."
+    : "";
+  status.hidden = !status.textContent;
+  updateProposalDuration();
+  updateProposalSubmit();
+}
+
+function renderLaunchOptions(launchOptions) {
+  const key = JSON.stringify(launchOptions ?? null);
+  if (key === lastLaunchOptions) return;
+  lastLaunchOptions = key;
+  fillSelect(byId("proposal-robot"), launchOptions?.robots ?? [], "Choose a robot");
+  updateProposalPolicies();
+}
+
 async function load(forced = false) {
   if (refreshing && !forced) return;
   refreshing = true;
@@ -114,6 +196,7 @@ async function load(forced = false) {
     if (!byId("tasks").options.length) {
       for (const task of data.tasks) byId("tasks").add(new Option(task.label, task.id));
     }
+    renderLaunchOptions(data.launchOptions);
     render();
   } catch (error) { message(error.message); }
   finally { refreshing = false; }
@@ -123,19 +206,50 @@ function submitForm(id, action, dialog) {
   byId(id).addEventListener("submit", async event => {
     event.preventDefault();
     const submit = event.submitter;
+    const isProposal = action === "propose";
+    if (isProposal) {
+      if (byId("post-proposal").disabled) return;
+      submittingProposal = true;
+      byId("proposal-error").hidden = true;
+    }
     submit.disabled = true;
     try {
       const data = Object.fromEntries(new FormData(event.currentTarget));
-      await ask(action, data);
+      if (isProposal) {
+        data.duration = Number(data.durationMinutes) * 60;
+        delete data.durationMinutes;
+        if (configuringRound) data.round = configuringRound;
+      }
+      await ask(isProposal && configuringRound ? "configure" : action, data);
       byId(dialog).close();
       message("");
-    } catch (error) { message(error.message); byId(dialog).close(); }
-    finally { submit.disabled = false; }
+    } catch (error) {
+      if (isProposal) {
+        byId("proposal-error").textContent = error.message;
+        byId("proposal-error").hidden = false;
+      } else { message(error.message); byId(dialog).close(); }
+    } finally {
+      if (isProposal) {
+        submittingProposal = false;
+        updateProposalSubmit();
+      } else submit.disabled = false;
+    }
   });
 }
 
 byId("join").onclick = () => byId("join-dialog").showModal();
-byId("new-proposal").onclick = () => byId("proposal-dialog").showModal();
+function showProposal(round) {
+  configuringRound = round?.id ?? null;
+  byId("proposal-title").textContent = round ? "Choose run settings" : "Propose a challenge";
+  byId("proposal-summary").textContent = round?.question ?? "";
+  byId("proposal-summary").hidden = !round;
+  byId("proposal-details").hidden = Boolean(round);
+  byId("proposal-details").disabled = Boolean(round);
+  byId("proposal-error").hidden = true;
+  byId("post-proposal").textContent = round ? "Open betting" : "Post proposal";
+  byId("proposal-dialog").showModal();
+}
+byId("new-proposal").onclick = () => showProposal();
 byId("suggest").onclick = async () => {
   byId("suggest").disabled = true;
   try { await ask("suggest"); message(""); }
@@ -144,6 +258,43 @@ byId("suggest").onclick = async () => {
 };
 submitForm("join-form", "join", "join-dialog");
 submitForm("proposal-form", "propose", "proposal-dialog");
+byId("proposal-robot").addEventListener("change", updateProposalPolicies);
+byId("proposal-policy").addEventListener("change", () => {
+  updateProposalDuration();
+  updateProposalSubmit();
+});
+
+function promptForRunnerKey(round) {
+  pendingKeyRound = round;
+  byId("runner-api-key").value = "";
+  byId("runner-key-error").hidden = true;
+  byId("runner-key-dialog").showModal();
+}
+
+byId("runner-key-dialog").addEventListener("close", () => {
+  pendingKeyRound = null;
+  byId("runner-api-key").value = "";
+});
+byId("runner-key-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!pendingKeyRound) return;
+  const submit = event.submitter;
+  const input = byId("runner-api-key");
+  const data = { round: pendingKeyRound, providerKey: input.value };
+  input.value = "";
+  submit.disabled = true;
+  byId("runner-key-error").hidden = true;
+  try {
+    await ask("start", data);
+    byId("runner-key-dialog").close();
+    message("");
+  } catch (error) {
+    byId("runner-key-error").textContent = error.message;
+    byId("runner-key-error").hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+});
 document.addEventListener("input", event => {
   const input = event.target;
   if (input.dataset.chips) amount.set(input.dataset.chips, input.value);
@@ -153,6 +304,9 @@ document.addEventListener("click", async event => {
   if (!target) return;
   if (target.dataset.close) { byId(target.dataset.close).close(); return; }
   const { action, round } = target.dataset;
+  const selectedRound = game.rounds.find(item => item.id === round);
+  if (action === "configure" && selectedRound?.needsSettings) { showProposal(selectedRound); return; }
+  if (action === "start" && selectedRound?.requiresKey) { promptForRunnerKey(round); return; }
   const data = { round };
   if (action === "yes" || action === "no") Object.assign(data, { side:action, amount:Number(amount.get(round) ?? 5) });
   target.disabled = true;

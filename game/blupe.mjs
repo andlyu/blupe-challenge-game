@@ -1,11 +1,23 @@
 const GOOGLE = "https://generativelanguage.googleapis.com";
-const RUN_DURATION = 60;
+const RUN_TIME = { min: 60, max: 600, default: 300, step: 60 };
 const REMOTE_ACTIVE = new Set(["queued", "preparing", "running"]);
 const ARCHIVE_PATH = "/datasets/andlyu/Public-YAM-runs/resolve/main/";
+const KNOWN_YAMS = [
+  { id: "yam-1", label: "YAM", connected: false },
+  { id: "robot-ba8413962083809c", label: "Robo-house YAM", connected: false }
+];
+const RUNNER_POLICIES = [
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "openai" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", provider: "openai" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", provider: "anthropic" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", provider: "anthropic" },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2", provider: "anthropic" }
+].map(policy => ({ ...policy, model: policy.id, requiresKey: true }));
+const robotCache = new Map();
+const controllerCache = new Map();
 
 function runnerReady(env) {
-  return Boolean(env.BLUPE_RUNNER_ORIGIN && env.BLUPE_ROBOT_ID && env.BLUPE_PROVIDER &&
-    env.BLUPE_PROVIDER !== "guest_astra" && env.BLUPE_POLICY_MODEL && env.GEMINI_API_KEY);
+  return Boolean(env.BLUPE_RUNNER_ORIGIN && env.GEMINI_API_KEY);
 }
 
 function blupeOrigin(env) {
@@ -14,14 +26,15 @@ function blupeOrigin(env) {
   return url.origin;
 }
 
-async function runnerRequest(env, path, session, payload) {
+async function runnerRequest(env, path, session, payload, robotId = session?.robotId) {
   const origin = blupeOrigin(env);
-  const headers = { Origin: origin, "X-Blupe-Robot": env.BLUPE_ROBOT_ID };
-  if (session) headers.Cookie = session.cookie;
+  const headers = { Origin: origin };
+  if (robotId) headers["X-Blupe-Robot"] = robotId;
+  if (session?.cookie) headers.Cookie = session.cookie;
   const post = payload !== undefined;
   if (post) {
     headers["Content-Type"] = "application/json";
-    if (session) headers["X-Yam-Runner-Token"] = session.csrf;
+    if (session?.csrf) headers["X-Yam-Runner-Token"] = session.csrf;
   }
   const result = await fetch(origin + path, {
     method: post ? "POST" : "GET", headers, redirect: "error",
@@ -35,21 +48,103 @@ async function runnerRequest(env, path, session, payload) {
   return { body: await result.json(), headers: result.headers };
 }
 
-async function runnerSession(env) {
-  const { body, headers } = await runnerRequest(env, "/api/session", null, {});
-  const cookie = headers.get("set-cookie")?.split(";")[0];
-  if (!cookie || !body.csrf || body.simulation !== false || body.robot_id !== env.BLUPE_ROBOT_ID) {
-    throw new Error("BluPe did not confirm the configured physical station");
+function mergedCookies(prior, headers) {
+  const cookies = new Map();
+  const returned = headers.getSetCookie?.() ?? (headers.get("set-cookie") ?? "").split(/,(?=\s*[\w-]+=)/);
+  for (const part of [...(prior ?? "").split(";"), ...returned.map(line => line.split(";")[0])]) {
+    const word = part.trim();
+    const at = word.indexOf("=");
+    if (at > 0 && /^[a-zA-Z0-9_-]+$/.test(word.slice(0,at)) && !/[\r\n]/.test(word)) {
+      if (word.length > at + 1) cookies.set(word.slice(0,at), word);
+      else cookies.delete(word.slice(0,at));
+    }
   }
-  return { csrf: body.csrf, cookie, camera: body.cameras?.includes("top") ? "top" : body.cameras?.[0] };
+  return Array.from(cookies.values()).join("; ");
 }
 
-async function sendRun(env, round, runner) {
+async function runnerSession(env, robotId, prior) {
+  const { body, headers } = await runnerRequest(env, "/api/session", { cookie: prior }, {}, robotId);
+  const cookie = mergedCookies(prior, headers);
+  if (!cookie || !body.csrf || body.simulation !== false || body.robot_id !== robotId) {
+    throw new Error("BluPe did not confirm the configured physical station");
+  }
+  return { csrf: body.csrf, cookie, robotId, controllerModels: body.controller_models ?? {}, configured: body.configured_providers ?? {},
+    camera: body.cameras?.includes("top") ? "top" : body.cameras?.[0] };
+}
+
+async function selectRobots(env, now) {
+  if (!env.BLUPE_RUNNER_ORIGIN) return KNOWN_YAMS;
+  const origin = blupeOrigin(env);
+  const cached = robotCache.get(origin);
+  if (cached?.until > now) return cached.value;
+  try {
+    const { body } = await runnerRequest(env, "/api/robots");
+    const robots = (body.robots ?? []).filter(robot => robot.hardware === "yam" && /^[a-z0-9_-]{1,80}$/i.test(robot.id))
+      .map(robot => ({ id: robot.id, label: String(robot.name || robot.id).slice(0, 64), connected: robot.connected === true }));
+    robotCache.set(origin, { value: robots, until: now + 15_000 });
+    return robots;
+  } catch {
+    return (cached?.value ?? KNOWN_YAMS).map(robot => ({ ...robot, connected: false }));
+  }
+}
+
+async function controllerChoices(env, robot, now) {
+  const cacheKey = `${blupeOrigin(env)}/${robot.id}`;
+  const previous = controllerCache.get(cacheKey);
+  if (previous?.until > now) return previous.policies;
+  if (!robot.connected) return [];
+  // This creates a metadata visitor only. It never submits an identity or joins the robot queue.
+  try {
+    const session = await runnerSession(env, robot.id, previous?.cookie);
+    const policies = Object.entries(session.controllerModels).filter(([id, spec]) =>
+      /^[a-z0-9_-]{1,80}$/i.test(id) && spec?.available === true && !spec.custom &&
+      !spec.user_endpoint && typeof spec.provider === "string" && typeof spec.model === "string")
+      .map(([id, spec]) => {
+        const limits = session.configured[spec.provider] ?? {};
+        const allowed = limits.max_run_duration_s;
+        const maxDuration = Number.isInteger(allowed) && allowed >= 60 && allowed <= 1200 && allowed % 60 === 0
+          ? allowed : RUN_TIME.max;
+        const preferred = limits.default_run_duration_s;
+        const defaultDuration = Number.isInteger(preferred) && preferred >= 60 && preferred <= maxDuration && preferred % 60 === 0
+          ? preferred : Math.min(maxDuration, ["dream", "dream_flash"].includes(spec.provider) ? 120 : RUN_TIME.default);
+        return { id: `controller:${robot.id}:${id}`, robotIds: [robot.id],
+          label: String(spec.label || id).slice(0, 80), provider: spec.provider, model: spec.model,
+          controllerId: id, requiresKey: false, maxDuration, defaultDuration };
+      });
+    controllerCache.set(cacheKey, { policies, cookie: session.cookie, until: now + 120_000 });
+    return policies;
+  } catch {
+    return [];
+  }
+}
+
+async function launchCatalog(env, now, includeControllers) {
+  const robots = await selectRobots(env, now);
+  const direct = env.BLUPE_RUNNER_ORIGIN && includeControllers
+    ? (await Promise.all(robots.map(robot => controllerChoices(env, robot, now)))).flat() : [];
+  return { robots, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
+}
+
+function launchSelection(input, catalog) {
+  const robot = catalog.robots.find(item => item.id === input.robotId);
+  const policy = catalog.policies.find(item => item.id === input.policyId && (!item.robotIds || item.robotIds.includes(input.robotId)));
+  if (!robot || !policy || !Number.isInteger(input.duration) || input.duration < RUN_TIME.min ||
+      input.duration > (policy.maxDuration ?? RUN_TIME.max) || input.duration % RUN_TIME.step !== 0) {
+    throw new GameError("Choose an offered robot, runner, and whole-minute run time.");
+  }
+  return { robotId: robot.id, robotLabel: robot.label, policyId: policy.id, policyLabel: policy.label,
+    duration: input.duration, provider: policy.provider, model: policy.model,
+    requiresKey: policy.requiresKey, controllerId: policy.controllerId };
+}
+
+async function sendRun(env, round, runner, key) {
+  const selection = round.launch;
+  const direct = selection.controllerId
+    ? { executor: "controller", controller_model: selection.controllerId, use_api_depth: false } : {};
   return (await runnerRequest(env, "/api/run", round.remote, {
-    ...(env.BLUPE_EXECUTOR === "controller" ? { executor: "controller", controller_model: env.BLUPE_POLICY_MODEL } : {}),
-    provider: env.BLUPE_PROVIDER, model: env.BLUPE_POLICY_MODEL, api_key: env.BLUPE_PROVIDER_KEY || "",
+    ...direct, provider: selection.provider, model: selection.model, api_key: key || "",
     prompt: TASKS[round.task].prompt, runner_name: runner.name, email: runner.email,
-    email_run_video: false, run_duration_s: RUN_DURATION
+    email_run_video: false, run_duration_s: selection.duration
   })).body;
 }
 
@@ -66,7 +161,7 @@ function verifiedVideo(raw, env) {
 async function replayFor(round, env) {
   const path = "/api/past-runs?episode_id=" + encodeURIComponent(round.episodeId);
   for (const suffix of ["&preview=1", ""]) {
-    const { body } = await runnerRequest(env, path + suffix);
+    const { body } = await runnerRequest(env, path + suffix, null, undefined, round.launch?.robotId);
     const row = body.runs?.find(item => item.episode_id === round.episodeId);
     const video = verifiedVideo(row?.video_url, env);
     if (video) return video;
@@ -345,14 +440,14 @@ function cancelRun(round, message) {
   round.message = message;
 }
 
-async function advanceRound(env, now) {
+async function advanceRound(env, now, dispatch) {
   const candidate = await editRoom(env.DB, state => {
     if (state.rounds.some(round => round.phase === "review" && now >= round.reviewEnds)) {
       finishReview(state, now);
       return { settled: true };
     }
     const round = state.rounds.find(item => ACTIVE.has(item.phase) && item.phase !== "review");
-    if (!round || round.nextCheck > now) return null;
+    if (!round || round.nextCheck > now && dispatch?.round !== round.id) return null;
     round.nextCheck = now + 95_000;
     return { round, runner: state.players.find(player => player.id === round.runnerId) };
   });
@@ -361,21 +456,41 @@ async function advanceRound(env, now) {
   const patch = { nextCheck: Date.now() + 2_500 };
   try {
     if (round.phase === "starting" && !round.remote) {
-      const remote = await runnerSession(env);
+      if (dispatch?.round !== round.id) {
+        await editRoom(env.DB, state => {
+          const current = state.rounds.find(item => item.id === round.id);
+          if (current?.phase !== "starting" || current.remote) return null;
+          cancelRun(current, "The launch request expired before reaching BluPe. Stakes returned.");
+          return true;
+        });
+        return;
+      }
+      const remote = await runnerSession(env, round.launch.robotId, runner.runnerCookie);
+      if (round.launch.controllerId) {
+        const offered = remote.controllerModels[round.launch.controllerId];
+        if (!offered?.available || offered.custom || offered.user_endpoint || offered.provider !== round.launch.provider ||
+            offered.model !== round.launch.model) throw new Error("The chosen controller is no longer available.");
+      }
+      delete remote.controllerModels;
+      delete remote.configured;
+      const { body: baseline } = await runnerRequest(env, "/api/status", remote);
+      if (REMOTE_ACTIVE.has(baseline.status)) throw new Error("The player's existing BluPe session is active.");
+      remote.priorAttempt = baseline.attempt_id ?? null;
       // Save the visitor capability before dispatch so uncertain writes can be checked through the same visitor.
-      const dispatch = await editRoom(env.DB, state => {
+      const claimed = await editRoom(env.DB, state => {
         const current = state.rounds.find(item => item.id === round.id);
         if (current.phase !== "starting" || current.remote) return null;
         current.remote = remote;
         current.sentAt = Date.now();
+        state.players.find(player => player.id === runner.id).runnerCookie = remote.cookie;
         return true;
       });
-      if (!dispatch) return;
+      if (!claimed) return;
       round.remote = remote;
-      const started = await sendRun(env, round, runner);
-      if (typeof started.attempt_id === "string") patch.attempt = started.attempt_id;
+      const started = await sendRun(env, round, runner, dispatch.key);
+      if (typeof started.attempt_id === "string" && started.attempt_id !== remote.priorAttempt) patch.attempt = started.attempt_id;
       patch.phase = REMOTE_ACTIVE.has(started.status) ? started.status : "starting";
-      patch.station = env.BLUPE_ROBOT_ID;
+      patch.station = round.launch.robotId;
       if (remote.camera && /^[a-z0-9_-]+$/i.test(remote.camera)) patch.feed = "/api/feed?round=" + round.id;
     } else if (round.phase === "judging") {
       Object.assign(patch, await judge(round, env), { phase: "review", reviewEnds: Date.now() + REVIEW_MS });
@@ -387,6 +502,12 @@ async function advanceRound(env, now) {
       const { body } = await runnerRequest(env, "/api/status", round.remote);
       if (round.attempt && body.attempt_id !== round.attempt) {
         cancelRun(patch, "The BluPe run could no longer be matched. Stakes returned.");
+      } else if (!round.attempt && (!body.attempt_id || body.attempt_id === round.remote.priorAttempt)) {
+        if (now - (round.sentAt || now) > 180_000) {
+          cancelRun(patch, "BluPe did not report a new attempt. Stakes returned.");
+        } else {
+          patch.message = "Waiting for BluPe to confirm the new attempt.";
+        }
       } else {
         const approach = body.provider?.display_name || body.provider?.model;
         if (typeof approach === "string" && approach.trim()) patch.approach = approach.trim().slice(0, 128);

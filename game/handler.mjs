@@ -34,7 +34,7 @@ async function join(env, input, request, existing) {
   return reply({ ok: true }, 200, { "Set-Cookie": `blupe_game=${token}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=2592000` });
 }
 
-async function mutation(request, env, ctx, hash) {
+async function mutation(request, env, hash) {
   if (request.headers.get("origin") !== new URL(request.url).origin ||
       request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     throw new GameError("Submit from this game page.", 403);
@@ -52,6 +52,12 @@ async function mutation(request, env, ctx, hash) {
   const duplicate = state.seen.includes(player.id + ":" + id);
   if (duplicate) return reply({ ok: true });
   if (input.action === "start" && !runnerReady(env)) throw new GameError("The physical BluPe runner is awaiting configuration.", 503);
+  const pending = input.action === "start" ? state.rounds.find(round => round.id === input.round) : null;
+  let providerKey;
+  if (input.action === "start" && pending?.launch?.requiresKey) {
+    providerKey = textField(input.providerKey, 4096, "a provider API key");
+    if (providerKey.length < 8 || /\s/.test(providerKey)) throw new GameError("Enter a valid provider API key.");
+  }
   if (input.action === "stop") {
     const round = state.rounds.find(item => item.id === input.round);
     if (!round?.remote || round.runnerId !== player.id || !REMOTE_ACTIVE.has(round.phase)) {
@@ -67,6 +73,8 @@ async function mutation(request, env, ctx, hash) {
     return reply({ ok: true });
   }
   const now = Date.now();
+  const launch = ["propose", "configure"].includes(input.action)
+    ? launchSelection(input, await launchCatalog(env, now, input.policyId?.startsWith?.("controller:") === true)) : undefined;
   if (input.action === "suggest") {
     if (!env.GEMINI_API_KEY) throw new GameError("Gemini suggestions are awaiting configuration.", 503);
     if (!await fillSuggestions(env, now)) throw new GameError("Suggestions are already on the board or being prepared.", 409);
@@ -76,12 +84,12 @@ async function mutation(request, env, ctx, hash) {
     const requestId = player.id + ":" + id;
     if (updated.seen.includes(requestId)) return null;
     finishReview(updated, now);
-    change(updated, player, input, now, crypto.randomUUID());
+    change(updated, player, input, now, crypto.randomUUID(), launch);
     updated.seen.push(requestId);
     updated.seen = updated.seen.slice(-1500);
     return true;
   });
-  if (input.action === "start") ctx.waitUntil(advanceRound(env, Date.now()).catch(() => {}));
+  if (input.action === "start") await advanceRound(env, Date.now(), { round: input.round, key: providerKey });
   return reply({ ok: true });
 }
 
@@ -99,7 +107,7 @@ export default {
         if (!round?.feed || !round.remote || round.phase !== "running") return new Response(null, { status: 404 });
         const source = `${blupeOrigin(env)}/api/monitor/cameras/${encodeURIComponent(round.remote.camera)}`;
         const result = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(8_000),
-          headers: { Cookie: round.remote.cookie, "X-Blupe-Robot": env.BLUPE_ROBOT_ID } });
+          headers: { Cookie: round.remote.cookie, "X-Blupe-Robot": round.remote.robotId } });
         if (!result.ok || !result.headers.get("content-type")?.startsWith("image/")) return new Response(null, { status: 503 });
         return new Response(result.body, { headers: { "Content-Type": result.headers.get("content-type"), "Cache-Control": "no-store" } });
       }
@@ -119,9 +127,10 @@ export default {
         if (player && env.GEMINI_API_KEY && wantsSuggestions(state, now)) {
           ctx.waitUntil(fillSuggestions(env, now).catch(() => {}));
         }
-        return reply(projection(state, player, now, runnerReady(env)));
+        const options = await launchCatalog(env, now, Boolean(player));
+        return reply(projection(state, player, now, runnerReady(env), options));
       }
-      if (request.method === "POST") return await mutation(request, env, ctx, hash);
+      if (request.method === "POST") return await mutation(request, env, hash);
       return reply({ error: "Method not allowed." }, 405);
     } catch (error) {
       if (error instanceof GameError) return reply({ error: error.message }, error.status);
