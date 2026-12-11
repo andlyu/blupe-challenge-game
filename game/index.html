@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Propose challenges for real BluPe robot arms and bet virtual chips on the result.">
+  <title>BluPe Challenge Game</title>
+  <link rel="stylesheet" href="/game.css">
+  <script src="/game.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/">BluPe <span>Challenge Game</span></a>
+    <div class="account"><span id="balance"></span><button id="join" type="button">Join Game</button></div>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="label">REAL ROBOT ARMS · VIRTUAL CHIPS</p>
+      <h1>What can the robot do?</h1>
+      <p>Propose a challenge. Pick a side. Watch it play out on BluPe.</p>
+      <p id="connection" role="status"></p>
+    </section>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <section class="arena" aria-labelledby="arena-title">
+      <h2 id="arena-title">Live arena</h2>
+      <div id="arena"><p class="placeholder">Checking for a run…</p></div>
+    </section>
+    <div class="columns">
+      <section aria-labelledby="queue-title">
+        <div class="section-head"><h2 id="queue-title">Run queue</h2><button id="suggest" class="quiet" type="button" hidden>Ask Gemini</button></div>
+        <div id="queue"></div>
+      </section>
+      <section aria-labelledby="proposals-title">
+        <div class="section-head"><h2 id="proposals-title">Proposals</h2><button id="new-proposal" class="quiet" type="button" hidden>New proposal</button></div>
+        <div id="proposals"></div>
+      </section>
+    </div>
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">Run history</h2>
+      <div id="history"></div>
+    </section>
+  </main>
+  <dialog id="join-dialog">
+    <form id="join-form">
+      <h2>Join Game</h2>
+      <p>Start with 100 virtual chips. Your email stays private.</p>
+      <label>Name<input name="name" required maxlength="32" autocomplete="name"></label>
+      <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+      <div class="controls"><button class="quiet" type="button" data-close="join-dialog">Cancel</button><button type="submit">Join Game</button></div>
+    </form>
+  </dialog>
+  <dialog id="proposal-dialog">
+    <form id="proposal-form">
+      <h2>Propose a challenge</h2>
+      <label>Robot task<select name="task" id="tasks" required></select></label>
+      <label>Starting setup<input name="setup" required maxlength="160" placeholder="A block is beside the tray"></label>
+      <label>Yes or no question<input name="question" required maxlength="160" placeholder="Will the robot leave the block fully in the tray?"></label>
+      <div class="controls"><button class="quiet" type="button" data-close="proposal-dialog">Cancel</button><button type="submit">Post proposal</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
