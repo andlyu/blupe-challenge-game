@@ -211,6 +211,7 @@ test("proposal choices use the current BluPe catalog and fix the provider's dura
     const url = new URL(input);
     if (url.pathname === "/api/robots") return Response.json({robots:[
       { id:"yam-1", name:"YAM", hardware:"yam", connected:true },
+      { id:"robot-ba8413962083809c", name:"Robo-house YAM", hardware:"", connected:false },
       { id:"fixture-sim", name:"Simulation", hardware:"simulation", connected:true }
     ]});
     if (url.pathname === "/api/session") return Response.json({
@@ -221,7 +222,11 @@ test("proposal choices use the current BluPe catalog and fix the provider's dura
     assert.fail("Unexpected catalog action " + url.pathname);
   });
   const { data } = await request(one);
-  assert.deepEqual(data.launchOptions.robots.map(robot => robot.id), ["yam-1"]);
+  assert.equal(data.launchOptions.rosterStatus, "live");
+  assert.deepEqual(data.launchOptions.robots, [
+    { id:"yam-1", label:"YAM", connected:true },
+    { id:"robot-ba8413962083809c", label:"Robo-house YAM", connected:false }
+  ]);
   const direct = data.launchOptions.policies.find(policy => policy.id === "controller:yam-1:dream_one");
   assert.equal(direct.defaultDuration, 120);
   assert.equal(direct.maxDuration, 1200);
@@ -233,4 +238,14 @@ test("proposal choices use the current BluPe catalog and fix the provider's dura
   const published = (await request()).data.rounds[0];
   assert.equal(published.duration,1200);
   assert.equal(published.policyLabel,"Dream-1 beta");
+});
+
+test("a runner error leaves station status unknown", async context => {
+  const { request, env } = start();
+  env.BLUPE_RUNNER_ORIGIN = "https://unavailable-catalog.example.test";
+  context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
+  const { data } = await request();
+  assert.equal(data.launchOptions.rosterStatus, "http-403");
+  assert.equal(data.launchOptions.robots.length, 2);
+  assert.ok(data.launchOptions.robots.every(robot => robot.connected === null));
 });

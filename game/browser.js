@@ -86,7 +86,8 @@ function render() {
   byId("new-proposal").hidden = !game.player;
   byId("suggest").hidden = !game.player || queued.length > 0;
   byId("balance").textContent = game.player ? game.player.balance + " chips" : "";
-  byId("connection").textContent = game.ready ? "" : "BluPe hardware connection is awaiting configuration.";
+  byId("connection").textContent = !game.ready ? "BluPe hardware connection is awaiting configuration."
+    : game.launchOptions?.rosterStatus !== "live" ? "Live robot status is temporarily unavailable." : "";
   const arenaKey = JSON.stringify(active ?? null);
   if (byId("arena").dataset.current !== arenaKey) {
     byId("arena").innerHTML = active ? activeCard(active) : '<p class="placeholder">No run in progress.</p>';
@@ -132,7 +133,7 @@ function fillSelect(select, items, placeholder) {
   }
   select.disabled = items.length === 0;
   if (items.some(item => item.id === previous)) select.value = previous;
-  else select.value = firstLoad ? items.find(item => item.connected !== false)?.id || items[0]?.id || "" : "";
+  else select.value = firstLoad ? items.find(item => item.connected === true)?.id || items[0]?.id || "" : "";
 }
 
 function updateProposalSubmit() {

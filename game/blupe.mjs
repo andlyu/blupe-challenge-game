@@ -3,8 +3,8 @@ const RUN_TIME = { min: 60, max: 600, default: 300, step: 60 };
 const REMOTE_ACTIVE = new Set(["queued", "preparing", "running"]);
 const ARCHIVE_PATH = "/datasets/andlyu/Public-YAM-runs/resolve/main/";
 const KNOWN_YAMS = [
-  { id: "yam-1", label: "YAM", connected: false },
-  { id: "robot-ba8413962083809c", label: "Robo-house YAM", connected: false }
+  { id: "yam-1", label: "YAM", connected: null },
+  { id: "robot-ba8413962083809c", label: "Robo-house YAM", connected: null }
 ];
 const RUNNER_POLICIES = [
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "openai" },
@@ -28,11 +28,12 @@ function blupeOrigin(env) {
 
 async function runnerRequest(env, path, session, payload, robotId = session?.robotId) {
   const origin = blupeOrigin(env);
-  const headers = { Origin: origin };
+  const headers = { Accept: "application/json" };
   if (robotId) headers["X-Blupe-Robot"] = robotId;
   if (session?.cookie) headers.Cookie = session.cookie;
   const post = payload !== undefined;
   if (post) {
+    headers.Origin = origin;
     headers["Content-Type"] = "application/json";
     if (session?.csrf) headers["X-Yam-Runner-Token"] = session.csrf;
   }
@@ -73,18 +74,26 @@ async function runnerSession(env, robotId, prior) {
 }
 
 async function selectRobots(env, now) {
-  if (!env.BLUPE_RUNNER_ORIGIN) return KNOWN_YAMS;
+  if (!env.BLUPE_RUNNER_ORIGIN) return { robots: KNOWN_YAMS, rosterStatus: "unconfigured" };
   const origin = blupeOrigin(env);
   const cached = robotCache.get(origin);
   if (cached?.until > now) return cached.value;
   try {
     const { body } = await runnerRequest(env, "/api/robots");
-    const robots = (body.robots ?? []).filter(robot => robot.hardware === "yam" && /^[a-z0-9_-]{1,80}$/i.test(robot.id))
+    if (!Array.isArray(body.robots)) throw new SyntaxError("Invalid BluPe roster");
+    const robots = body.robots.filter(robot => /^[a-z0-9_-]{1,80}$/i.test(robot?.id ?? "") &&
+        (robot.hardware === "yam" || KNOWN_YAMS.some(known => known.id === robot.id)))
       .map(robot => ({ id: robot.id, label: String(robot.name || robot.id).slice(0, 64), connected: robot.connected === true }));
-    robotCache.set(origin, { value: robots, until: now + 15_000 });
-    return robots;
-  } catch {
-    return (cached?.value ?? KNOWN_YAMS).map(robot => ({ ...robot, connected: false }));
+    const value = { robots, rosterStatus: "live" };
+    robotCache.set(origin, { value, until: now + 15_000 });
+    return value;
+  } catch (error) {
+    const rosterStatus = Number.isInteger(error?.status) ? `http-${error.status}`
+      : error?.name === "TimeoutError" ? "timeout" : error instanceof SyntaxError ? "invalid-response" : "unreachable";
+    const robots = (cached?.value.robots ?? KNOWN_YAMS).map(robot => ({ ...robot, connected: null }));
+    const value = { robots, rosterStatus };
+    robotCache.set(origin, { value, until: now + 5_000 });
+    return value;
   }
 }
 
@@ -119,10 +128,10 @@ async function controllerChoices(env, robot, now) {
 }
 
 async function launchCatalog(env, now, includeControllers) {
-  const robots = await selectRobots(env, now);
+  const { robots, rosterStatus } = await selectRobots(env, now);
   const direct = env.BLUPE_RUNNER_ORIGIN && includeControllers
     ? (await Promise.all(robots.map(robot => controllerChoices(env, robot, now)))).flat() : [];
-  return { robots, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
+  return { robots, rosterStatus, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
 }
 
 function launchSelection(input, catalog) {
