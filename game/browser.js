@@ -46,8 +46,8 @@ function launchSettings(round) {
   const duration = Number.isSafeInteger(round.duration) && round.duration > 0
     ? (round.duration % 60 === 0 ? `${round.duration / 60} min` : `${round.duration} sec`) : null;
   const settings = [
+    ["Model", round.policyLabel || round.policyId],
     ["Robot", round.robotLabel || round.robotId],
-    ["Runner", round.policyLabel || round.policyId],
     ["Duration", duration]
   ].filter(([, value]) => value);
   return settings.length ? `<dl class="run-settings">${settings.map(([label, value]) =>
@@ -66,9 +66,9 @@ function roundCard(round, queue, active) {
     ${queue && game.ready && !active ? button("start", round.id, "Run on BluPe") : ""}
     </div>` : "";
   const settings = round.needsSettings
-    ? `<p>Choose a robot, runner, and duration to open betting.</p>${actions ? `<div class="controls">${button("configure", round.id, "Choose run settings")}${button("remove", round.id, "Remove", true)}</div>` : ""}`
+    ? `${actions ? `<div class="controls">${button("configure", round.id, "Choose model")}${button("remove", round.id, "Remove", true)}</div>` : ""}`
     : `${launchSettings(round)}<p class="tally">YES ${round.totals.yes} · NO ${round.totals.no} chips</p>${stake}${choice}`;
-  return `<article class="card"><h3>${escaped(round.question)}</h3><p>${escaped(round.task)} · ${escaped(round.setup)}</p>${settings}</article>`;
+  return `<article class="card"><h3 class="prompt-copy">${escaped(round.prompt)}</h3>${round.legacyRule ? `<p>${escaped(round.legacyRule)}</p>` : ""}${settings}</article>`;
 }
 
 function activeCard(round) {
@@ -80,7 +80,7 @@ function activeCard(round) {
     : "Default result: " + (round.verdict === "yes" ? "YES" : "NO")}</p>
     ${game.player && !round.override ? button("override", round.id, "Propose override") : ""}
     ${game.player && round.override && !round.override.mine && !round.veto ? button("veto", round.id, "Block override") : ""}` : "";
-  return `<h3>${escaped(round.question)}</h3><p>${[stages[round.phase],round.runner,round.approach,round.station].filter(Boolean).map(escaped).join(" · ")}</p>
+  return `<h3 class="prompt-copy">${escaped(round.prompt)}</h3><p>${[stages[round.phase],round.runner,round.approach,round.station].filter(Boolean).map(escaped).join(" · ")}</p>
     ${launchSettings(round)}<p>${escaped(round.message)}</p>${media}${result}${review}
     ${round.canStop ? button("stop", round.id, "Stop run", true) : ""}`;
 }
@@ -99,12 +99,13 @@ function renderFeatured(round) {
   featured = round;
   const ready = round?.phase === "open" && !round.needsSettings;
   const neverOpened = round?.phase === "open" && round.needsSettings;
-  byId("featured-status").textContent = ready ? "Bets open" : neverOpened ? "Awaiting run settings"
+  byId("featured-status").textContent = ready ? "Bets open" : neverOpened ? "Choose a model"
     : stages[round?.phase] || "Featured challenge";
-  byId("featured-title").textContent = round?.question || "No challenge yet";
-  byId("featured-settings").textContent = [round?.robotLabel, round?.policyLabel,
-    round?.duration ? `${round.duration / 60} min` : null].filter(Boolean).join(" · ") ||
-    (neverOpened ? "A player can choose the robot, runner, and time limit to open betting." : "");
+  byId("featured-title").textContent = round?.prompt || "No challenge yet";
+  byId("featured-settings").textContent = [round?.policyLabel, round?.robotLabel,
+    round?.duration ? `${round.duration / 60} min` : null].filter(Boolean).join(" · ");
+  byId("featured-rule").textContent = round?.legacyRule ?? "";
+  byId("featured-rule").hidden = !round?.legacyRule;
   byId("featured-pot").hidden = !round || neverOpened;
   const yes = round?.totals.yes ?? 0, no = round?.totals.no ?? 0;
   byId("featured-yes").textContent = yes;
@@ -112,7 +113,7 @@ function renderFeatured(round) {
   byId("featured-split").value = yes + no ? yes / (yes + no) : 0;
   byId("featured-form").hidden = !ready;
   byId("featured-configure").hidden = !neverOpened;
-  byId("featured-configure").textContent = game.player ? "Choose run settings" : "Join to set up this bet";
+  byId("featured-configure").textContent = game.player ? "Choose model" : "Join Game";
   if (round?.side) selectedSide = round.side;
   for (const side of ["yes", "no"]) {
     const pick = byId(`pick-${side}`);
@@ -314,7 +315,7 @@ function render() {
     '<p class="placeholder">Challenges with chips on both sides appear here.</p>';
   byId("proposals").innerHTML = proposals.map(round => roundCard(round, false, active)).join("") ||
     '<p class="placeholder">No open proposals.</p>';
-  byId("history").innerHTML = history.map(round => `<article class="card"><h3>${escaped(round.question)}</h3>
+  byId("history").innerHTML = history.map(round => `<article class="card"><h3 class="prompt-copy">${escaped(round.prompt)}</h3>
     <p>${round.final ? "Final: " + round.final.toUpperCase() : "Canceled"} · ${escaped(round.message || round.reason || "")}</p>
     ${launchSettings(round)}
     ${round.runner ? `<p>${[round.runner,round.approach,round.station,round.episodeId].filter(Boolean).map(escaped).join(" · ")}</p>` : ""}
@@ -371,19 +372,26 @@ function updateProposalDuration() {
     duration.value = defaultMinutes;
   }
   duration.defaultValue = defaultMinutes;
+  renderProposalRunSummary();
+}
+
+function renderProposalRunSummary() {
+  const station = byId("proposal-robot").selectedOptions[0]?.textContent;
+  const minutes = byId("proposal-duration").valueAsNumber;
+  byId("proposal-run-summary").textContent = station && Number.isFinite(minutes)
+    ? `${station} · ${minutes} min` : "Robot and duration";
 }
 
 function updateProposalPolicies() {
   const launchOptions = game?.launchOptions;
   const robots = launchOptions?.robots ?? [];
   const robot = robots.find(item => item.id === byId("proposal-robot").value);
-  const policies = (launchOptions?.policies ?? []).filter(policy => !policy.robotIds || policy.robotIds.includes(robot?.id));
-  fillSelect(byId("proposal-policy"), policies, "Choose a runner");
+  const policies = launchOptions?.policies ?? [];
+  fillSelect(byId("proposal-policy"), policies, "Choose a model");
   const status = byId("launch-option-status");
   status.textContent = !launchOptions ? "Robot and runner options are unavailable."
     : !robots.length ? "No BluPe robots are available to select."
-    : robot && !policies.length ? "No runners are available for the selected robot."
-    : robot?.connected === false ? "This robot is offline. You can post the proposal and launch when it reconnects."
+    : robot?.connected === false ? "This robot is offline. Betting can open while it reconnects."
     : "";
   status.hidden = !status.textContent;
   updateProposalDuration();
@@ -407,9 +415,6 @@ async function load(forced = false) {
     if (!response.ok) throw Error(data.error);
     game = data;
     serverOffset = data.now - Date.now();
-    if (!byId("tasks").options.length) {
-      for (const task of data.tasks) byId("tasks").add(new Option(task.label, task.id));
-    }
     renderLaunchOptions(data.launchOptions);
     render();
   } catch (error) { message(error.message); }
@@ -454,11 +459,9 @@ function submitForm(id, action, dialog) {
 byId("join").onclick = () => byId("join-dialog").showModal();
 function showProposal(round) {
   configuringRound = round?.id ?? null;
-  byId("proposal-title").textContent = round ? "Choose run settings" : "Propose a challenge";
-  byId("proposal-summary").textContent = round?.question ?? "";
-  byId("proposal-summary").hidden = !round;
-  byId("proposal-details").hidden = Boolean(round);
-  byId("proposal-details").disabled = Boolean(round);
+  byId("proposal-title").textContent = round ? "Set up this run" : "Propose a run";
+  byId("proposal-prompt").value = round?.prompt ?? "";
+  byId("proposal-advanced").open = false;
   byId("proposal-error").hidden = true;
   byId("post-proposal").textContent = round ? "Open betting" : "Post proposal";
   byId("proposal-dialog").showModal();
@@ -540,6 +543,7 @@ byId("suggest").onclick = async () => {
 submitForm("join-form", "join", "join-dialog");
 submitForm("proposal-form", "propose", "proposal-dialog");
 byId("proposal-robot").addEventListener("change", updateProposalPolicies);
+byId("proposal-duration").addEventListener("input", renderProposalRunSummary);
 byId("proposal-policy").addEventListener("change", () => {
   updateProposalDuration();
   updateProposalSubmit();

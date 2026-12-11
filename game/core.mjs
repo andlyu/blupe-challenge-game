@@ -2,9 +2,9 @@ const STARTING_CHIPS = 100;
 const REVIEW_MS = 30_000;
 const JUDGE_MODEL = "gemini-3.8-flash";
 const ACTIVE = new Set(["starting", "queued", "preparing", "running", "recording", "judging", "review"]);
-const TASKS = {
-  tray: { label: "Block into tray", prompt: "Pick up the designated block and place it fully inside the tray. Leave the block there." },
-  upright: { label: "Upright block in tray", prompt: "Pick up the designated block and place it upright and fully inside the tray. Leave it there." },
+const LEGACY_PROMPTS = {
+  tray: "Pick up the designated block and place it fully inside the tray. Leave the block there.",
+  upright: "Pick up the designated block and place it upright and fully inside the tray. Leave it there.",
 };
 const empty = () => ({ players: [], rounds: [], payouts: [], seen: [] });
 
@@ -20,6 +20,17 @@ function textField(value, limit, label) {
     throw new GameError(`Enter ${label} of 1–${limit} characters.`);
   }
   return value.trim();
+}
+
+function proposalPrompt(value) {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) {
+    throw new GameError("Enter a robot prompt of 1–2,000 characters.");
+  }
+  return value.trim();
+}
+
+function promptFor(round) {
+  return round.prompt ?? LEGACY_PROMPTS[round.task] ?? round.question;
 }
 
 function totals(round) {
@@ -65,10 +76,8 @@ function finishReview(state, now) {
 }
 
 function newProposal(state, input, creator, id, now, launch) {
-  if (!Object.hasOwn(TASKS, input.task)) throw new GameError("Select a supported task.");
   const round = {
-    id, creator, task: input.task, question: textField(input.question, 160, "a success rule"),
-    setup: textField(input.setup, 160, "a starting setup"), phase: "open", bets: [], launch,
+    id, creator, prompt: proposalPrompt(input.prompt), phase: "open", bets: [], launch,
     rank: Math.max(0, ...state.rounds.map(item => item.rank)) + 1, addedAt: now
   };
   state.rounds.push(round);
@@ -88,6 +97,7 @@ function change(state, player, input, now, id, launch) {
     if (round.phase !== "open" || round.bets.length || round.launch) {
       throw new GameError("This proposal's run settings are already fixed.");
     }
+    round.prompt = proposalPrompt(input.prompt ?? promptFor(round));
     round.launch = launch;
   } else if (input.action === "bet") {
     const amount = input.amount;
@@ -136,9 +146,8 @@ function projection(state, player, now, readiness, launchOptions) {
   return {
     now, ready: readiness, judge: JUDGE_MODEL, launchOptions,
     player: player ? { name: player.name, balance: balance(state, player.id) } : null,
-    tasks: Object.entries(TASKS).map(([id, task]) => ({ id, label: task.label })),
     rounds: state.rounds.map(round => ({
-      id: round.id, task: TASKS[round.task].label, question: round.question, setup: round.setup,
+      id: round.id, prompt: promptFor(round), legacyRule: round.prompt ? undefined : round.question,
       phase: round.phase, qualified: qualifies(round), rank: round.rank, totals: totals(round),
       robotId: round.launch?.robotId, robotLabel: round.launch?.robotLabel,
       policyId: round.launch?.policyId, policyLabel: round.launch?.policyLabel,

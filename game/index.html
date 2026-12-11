@@ -53,8 +53,9 @@
       </section>
       <section class="bet-panel" id="featured" aria-labelledby="featured-title">
         <p class="bet-status" id="featured-status">Featured challenge</p>
-        <h2 id="featured-title">Checking for a challenge…</h2>
+        <h2 id="featured-title" class="prompt-copy">Checking for a challenge…</h2>
         <p id="featured-settings"></p>
+        <p id="featured-rule" hidden></p>
         <div class="pot" id="featured-pot" hidden>
           <div class="pot-counts"><span>Yes <strong id="featured-yes">0</strong></span><span>No <strong id="featured-no">0</strong></span></div>
           <progress id="featured-split" value="0" max="1" aria-label="Share of chips on Yes"></progress>
@@ -62,7 +63,7 @@
         </div>
         <form id="featured-form" hidden>
           <fieldset>
-            <legend>Pick a side</legend>
+            <legend>Will it complete the prompt?</legend>
             <div class="bet-sides"><button id="pick-yes" class="quiet" type="button" aria-pressed="false">Yes</button><button id="pick-no" class="quiet" type="button" aria-pressed="false">No</button></div>
           </fieldset>
           <label class="bet-stake" for="featured-chips">Stake <span><input id="featured-chips" type="number" min="1" step="1" value="5" required> chips</span></label>
@@ -105,19 +106,17 @@
   </dialog>
   <dialog id="proposal-dialog">
     <form id="proposal-form">
-      <h2 id="proposal-title">Propose a challenge</h2>
-      <p id="proposal-summary" hidden></p>
-      <div class="launch-fields">
-        <label>Robot<select name="robotId" id="proposal-robot" required></select></label>
-        <label>Runner<select name="policyId" id="proposal-policy" required></select></label>
-        <label>Duration in minutes<input name="durationMinutes" id="proposal-duration" type="number" min="1" max="10" step="1" value="5" required></label>
-      </div>
-      <p id="launch-option-status" role="status">Loading robot and runner options…</p>
-      <fieldset id="proposal-details">
-        <label>Robot task<select name="task" id="tasks" required></select></label>
-        <label>Starting setup<input name="setup" required maxlength="160" placeholder="A block is beside the tray"></label>
-        <label>Yes or no question<input name="question" required maxlength="160" placeholder="Will the robot leave the block fully in the tray?"></label>
-      </fieldset>
+      <h2 id="proposal-title">Propose a run</h2>
+      <label>Prompt<textarea id="proposal-prompt" name="prompt" required rows="4" maxlength="2000" placeholder="Pick up the block and leave it upright in the tray."></textarea></label>
+      <label>Model<select name="modelId" id="proposal-policy" required></select></label>
+      <details id="proposal-advanced">
+        <summary id="proposal-run-summary">Robot and duration</summary>
+        <div class="launch-fields">
+          <label>Robot<select name="robotId" id="proposal-robot" required></select></label>
+          <label>Duration in minutes<input name="durationMinutes" id="proposal-duration" type="number" min="1" max="10" step="1" value="2" required></label>
+        </div>
+      </details>
+      <p id="launch-option-status" role="status" hidden></p>
       <p id="proposal-error" class="form-error" role="alert" hidden></p>
       <div class="controls"><button class="quiet" type="button" data-close="proposal-dialog">Cancel</button><button type="submit" id="post-proposal" disabled>Post proposal</button></div>
     </form>

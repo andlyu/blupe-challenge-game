@@ -112,10 +112,10 @@ async function mutation(request, env, hash) {
   }
   const now = Date.now();
   const launch = ["propose", "configure"].includes(input.action)
-    ? launchSelection(input, await launchCatalog(env, now, input.policyId?.startsWith?.("controller:") === true)) : undefined;
+    ? launchSelection(input, await launchCatalog(env, now)) : undefined;
   if (input.action === "suggest") {
     if (!env.GEMINI_API_KEY) throw new GameError("Gemini suggestions are awaiting configuration.", 503);
-    if (!await fillSuggestions(env, now)) throw new GameError("Suggestions are already on the board or being prepared.", 409);
+    if (!await fillSuggestions(env, now, await launchCatalog(env, now))) throw new GameError("Suggestions are already on the board or being prepared.", 409);
     return reply({ ok: true });
   }
   await editRoom(env.DB, updated => {
@@ -170,15 +170,15 @@ export default {
         } else if (active) {
           ctx.waitUntil(advanceRound(env, now).catch(() => {}));
         }
+        const options = await launchCatalog(env, now);
+        state = await prepareOldSuggestions(env.DB, state, options);
         const player = hash ? state.players.find(member => member.hash === hash) : null;
         if (env.GEMINI_API_KEY && wantsSuggestions(state, now)) {
-          ctx.waitUntil(fillSuggestions(env, now).catch(error => {
+          ctx.waitUntil(fillSuggestions(env, now, options).catch(error => {
             console.error("Gemini challenge suggestions", error instanceof GameError ? "GameError" : error?.name);
           }));
         }
-        const [options, table] = await Promise.all([
-          launchCatalog(env, now, Boolean(player)), tablePresence(env.DB, player, state, now)
-        ]);
+        const table = await tablePresence(env.DB, player, state, now);
         return reply({ ...projection(state, player, now, runnerReady(env), options), table });
       }
       if (request.method === "POST") return await mutation(request, env, hash);
