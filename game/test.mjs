@@ -176,7 +176,8 @@ test("runner session, archive fallback and live review use the matched attempt",
       headers: { "content-type": "video/mp4", "content-length": "2" }
     });
     if (url.pathname.includes(":generateContent")) return Response.json({ modelVersion: "gemini-3.8-flash",
-      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(
+        JSON.parse(init.body).generationConfig.responseFormat.text.schema.type === "array" ? [] : {
         verdict: "yes", reason: "The fixture qualified.", evidence: "Test evidence at 00:01."
       }) }] } }] });
     assert.fail("Unexpected fixture request " + url.pathname);
@@ -248,4 +249,23 @@ test("a runner error leaves station status unknown", async context => {
   assert.equal(data.launchOptions.rosterStatus, "http-403");
   assert.equal(data.launchOptions.robots.length, 2);
   assert.ok(data.launchOptions.robots.every(robot => robot.connected === null));
+});
+
+test("Gemini drafts challenges in an empty room without registering a spectator", async context => {
+  const { request, env } = start();
+  env.GEMINI_API_KEY = "fixture-key";
+  let requests = 0;
+  context.mock.method(globalThis, "fetch", async url => {
+    assert.equal(new URL(url).hostname, "generativelanguage.googleapis.com");
+    requests++;
+    const suggestions = [{ task: "tray", setup: "Place the block beside the tray.", question: "Will the block finish in the tray?" }];
+    return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(suggestions) }] } }] });
+  });
+  await request();
+  const { data } = await request();
+  assert.equal(requests, 1);
+  assert.equal(data.player, null);
+  assert.equal(data.rounds.length, 1);
+  assert.equal(data.rounds[0].question, "Will the block finish in the tray?");
+  assert.equal(data.rounds[0].qualified, false);
 });
