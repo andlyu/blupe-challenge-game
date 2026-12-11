@@ -6,17 +6,18 @@ import { readFileSync } from "node:fs";
 
 execFileSync(process.execPath, ["game/build.mjs"]);
 const worker = (await import("../dist/server/index.js")).default;
-const migration = readFileSync(new URL("../drizzle/0000_challenge_game.sql", import.meta.url), "utf8");
+const migrations = ["0000_challenge_game.sql", "0001_table_presence.sql"].map(file =>
+  readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
 const origin = "https://example.test";
 
 function start() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(migration);
+  for (const migration of migrations) sqlite.exec(migration);
   const env = { DB: { prepare(sql) {
     const statement = sqlite.prepare(sql);
     return {
       first: async () => statement.get(),
-      bind: (...args) => ({ run: async () => ({ meta: statement.run(...args) }) })
+      bind: (...args) => ({ run: async () => ({ meta: statement.run(...args) }), all: async () => ({ results: statement.all(...args) }) })
     };
   } } };
   async function request(cookie, input, requestOrigin = origin) {
@@ -49,8 +50,21 @@ function start() {
     edit(state);
     sqlite.prepare("UPDATE game_room SET revision = revision + 1, state = ? WHERE id = 1").run(JSON.stringify(state));
   }
-  return { request, player, round, bet, inject, env };
+  return { request, player, round, bet, inject, env, sqlite };
 }
+
+test("joined players see the real active seats and anonymous spectators receive only a count", async () => {
+  const { request, player, sqlite } = start();
+  assert.deepEqual((await request()).data.table, { count: 0, seats: [] });
+  const one = await player("One");
+  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true }] });
+  const two = await player("Two");
+  assert.deepEqual((await request(two)).data.table, { count: 2, seats: [{ name: "One", mine: false }, { name: "Two", mine: true }] });
+  assert.deepEqual((await request(one)).data.table, { count: 2, seats: [{ name: "One", mine: true }, { name: "Two", mine: false }] });
+  assert.deepEqual((await request()).data.table, { count: 2, seats: [] });
+  sqlite.prepare("UPDATE table_presence SET last_seen = ?").run(Date.now() - 46_000);
+  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true }] });
+});
 
 test("anonymous read, player grant, two-sided qualification, removal and hardware boundary", async () => {
   const { request, player, round, bet } = start();
@@ -271,26 +285,22 @@ test("Gemini drafts challenges in an empty room without registering a spectator"
   assert.equal(data.rounds[0].qualified, false);
 });
 
-test("spectators can view the physical camera between runs without a player or runner session", async context => {
+test("spectator stills use the station's dedicated Observer camera without a visitor session", async context => {
   const { env } = start();
   const upstream = "https://spectator.example.test";
   env.BLUPE_RUNNER_ORIGIN = upstream;
-  let sessions = 0, frames = 0;
+  const sessionApi = "https://yam-session-api.n5hthc3gj4cqy.us-east-1.cs.amazonlightsail.com";
+  let frames = 0;
   const jpeg = new Uint8Array([255, 216, 255, 217]);
   context.mock.method(globalThis, "fetch", async (input, init) => {
     const url = new URL(input);
-    assert.equal(url.origin, upstream);
-    if (url.pathname === "/api/robots") return Response.json({ robots: [{ id: "yam-1", hardware: "yam", connected: true }] });
-    if (url.pathname === "/api/session") {
-      sessions++;
-      assert.equal(init.body, "{}");
-      assert.equal(init.headers.get("Cookie"), null);
-      return Response.json({ csrf: "spectator", simulation: false, robot_id: "yam-1", cameras: ["left", "top"] },
-        { headers: { "set-cookie": "visitor=anonymous; Path=/" } });
+    if (url.origin === upstream) {
+      assert.equal(url.pathname, "/api/robots");
+      return Response.json({ robots: [{ id: "yam-1", hardware: "yam", connected: true }] });
     }
-    assert.equal(url.pathname, "/api/monitor/cameras/top");
-    assert.equal(url.searchParams.get("robot_id"), "yam-1");
-    assert.equal(init.headers.Cookie, "visitor=anonymous");
+    assert.equal(url.origin, sessionApi);
+    assert.equal(url.pathname, "/v1/robots/yam-1/cameras/observer.jpg");
+    assert.equal(init.headers, undefined);
     frames++;
     return new Response(jpeg, { headers: { "content-type": "image/jpeg" } });
   });
@@ -303,7 +313,6 @@ test("spectators can view the physical camera between runs without a player or r
     assert.equal(res.headers.get("set-cookie"), null);
     assert.deepEqual(new Uint8Array(await res.arrayBuffer()), jpeg);
   }
-  assert.equal(sessions, 1);
   assert.equal(frames, 1);
   assert.equal((await camera("unlisted-robot")).status, 404);
   assert.equal((await camera("yam-1", "POST")).status, 405);

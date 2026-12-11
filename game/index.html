@@ -6,6 +6,7 @@
   <meta name="description" content="Propose challenges for real BluPe robot arms and bet virtual chips on the result.">
   <title>BluPe Challenge Game</title>
   <link rel="stylesheet" href="/game.css">
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.light.min.js" integrity="sha384-R/A0SfcLw9wTUjx6JTLqfFBfDpC0DQOKgiff7C516hTFU9AWjNDazyoPSfFhD3sx" crossorigin="anonymous" defer></script>
   <script src="/game.js" defer></script>
 </head>
 <body>
@@ -17,12 +18,18 @@
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
     <div class="room">
       <section id="camera" class="camera" aria-labelledby="camera-title">
-        <div class="camera-bar"><h1 id="camera-title">Robot camera</h1><span>Observer view</span></div>
-        <figure class="camera-frame">
-          <img id="room-feed" alt="Overhead view of the BluPe robot arms" hidden>
-          <p id="camera-empty">Connecting to the robot camera…</p>
-          <figcaption id="camera-status" role="status" data-state="waiting">Connecting</figcaption>
-        </figure>
+        <div class="camera-bar"><h1 id="camera-title">At the table</h1><span id="table-status" role="status">Waiting for players</span></div>
+        <div class="watch-table">
+          <ul class="seat-rail" id="far-seats" aria-label="Seats across the table" hidden></ul>
+          <figure class="camera-frame">
+            <video id="observer-source" muted autoplay playsinline crossorigin="anonymous" aria-hidden="true" tabindex="-1"></video>
+            <canvas id="observer-frame" role="img" aria-label="Live Observer view of the BluPe robot arms" hidden></canvas>
+            <img id="room-feed" alt="Observer view of the BluPe robot arms" hidden>
+            <p id="camera-empty">Connecting to the Observer camera…</p>
+            <figcaption id="camera-status" role="status" data-state="waiting">Observer view · Connecting</figcaption>
+          </figure>
+          <ul class="seat-rail" id="near-seats" aria-label="Seats on this side of the table" hidden></ul>
+        </div>
         <div class="camera-bar camera-footer"><p id="camera-station"></p><button id="expand-camera" class="quiet" type="button" hidden>Full screen</button></div>
       </section>
       <section class="bet-panel" id="featured" aria-labelledby="featured-title">
@@ -71,8 +78,8 @@
   <dialog id="join-dialog">
     <form id="join-form">
       <h2>Join Game</h2>
-      <p>Start with 100 virtual chips. Your email stays private.</p>
-      <label>Name<input name="name" required maxlength="32" autocomplete="name"></label>
+      <p>Take a seat with 100 virtual chips. Other players see your display name. Your email stays private.</p>
+      <label>Display name<input name="name" required maxlength="32" autocomplete="nickname"></label>
       <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
       <div class="controls"><button class="quiet" type="button" data-close="join-dialog">Cancel</button><button type="submit">Join Game</button></div>
     </form>

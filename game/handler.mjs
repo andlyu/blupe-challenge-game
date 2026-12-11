@@ -9,13 +9,25 @@ async function playerSession(request) {
   return match ? sessionHash(match[1]) : null;
 }
 
+async function tablePresence(db, player, players, now) {
+  if (player) {
+    await db.prepare(`INSERT INTO table_presence (player_id, last_seen) VALUES (?, ?)
+      ON CONFLICT(player_id) DO UPDATE SET last_seen = excluded.last_seen WHERE last_seen <= ?`)
+      .bind(player.id, now, now - 12_000).run();
+  }
+  const { results } = await db.prepare("SELECT player_id FROM table_presence WHERE last_seen > ?").bind(now - 45_000).all();
+  const active = new Set(results.map(row => row.player_id));
+  const seated = players.filter(member => active.has(member.id));
+  return { count: seated.length, seats: player ? seated.map(member => ({ name: member.name, mine: member.id === player.id })) : [] };
+}
+
 const reply = (data, status = 200, headers = {}) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
 function frontend(body, type) {
   return new Response(body, { headers: { "Content-Type": type,
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
-    "Content-Security-Policy": "default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'" } });
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.light.min.js; connect-src 'self' https://playground.blupe.io; img-src 'self' blob:; media-src 'self' blob: https:; frame-ancestors 'none'; base-uri 'none'" } });
 }
 
 async function join(env, input, request, existing) {
@@ -133,8 +145,10 @@ export default {
             console.error("Gemini challenge suggestions", error instanceof GameError ? "GameError" : error?.name);
           }));
         }
-        const options = await launchCatalog(env, now, Boolean(player));
-        return reply(projection(state, player, now, runnerReady(env), options));
+        const [options, table] = await Promise.all([
+          launchCatalog(env, now, Boolean(player)), tablePresence(env.DB, player, state.players, now)
+        ]);
+        return reply({ ...projection(state, player, now, runnerReady(env), options), table });
       }
       if (request.method === "POST") return await mutation(request, env, hash);
       return reply({ error: "Method not allowed." }, 405);

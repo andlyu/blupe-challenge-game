@@ -13,6 +13,13 @@ let pendingKeyRound = null, configuringRound = null;
 const amount = new Map();
 let featured, selectedSide, betting = false;
 let cameraRobot, cameraImage, cameraPending = false, nextCameraCheck = 0;
+const observerVideo = byId("observer-source");
+const observerFrame = byId("observer-frame");
+const observerStreams = {
+  "robot-ba8413962083809c": { path: "/robo-house/index.m3u8", atlas: true },
+  "yam-1": { path: "/live-video/hls/observer/index.m3u8", atlas: false }
+};
+let observerHls, observerStarted = 0, observerLastFrame = 0, observerNextStart = 0, lastMediaTime = -1;
 
 function message(text) {
   const notice = byId("notice");
@@ -124,43 +131,131 @@ function cameraStatus(state, text) {
   status.textContent = text;
 }
 
+function renderTable(table) {
+  const seats = table?.seats ?? [];
+  const occupied = table?.count ?? 0;
+  const waiting = occupied < (game.player ? 2 : 1);
+  byId("table-status").textContent = waiting ? "Waiting for players" : `${occupied} seated`;
+  byId("table-status").dataset.waiting = String(waiting);
+  const seat = member => {
+    const initials = member.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
+    return `<li class="seat ${member.mine ? "seat-you" : ""}"><span class="seat-avatar" aria-hidden="true">${escaped(initials)}</span>
+      <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
+  };
+  const others = seats.filter(member => !member.mine);
+  const half = Math.ceil(others.length / 2);
+  const near = byId("near-seats"), far = byId("far-seats");
+  far.hidden = near.hidden = !game.player;
+  const own = seats.find(member => member.mine);
+  const openSeat = '<li class="seat seat-open"><span class="seat-avatar" aria-hidden="true"></span><span class="seat-name">Open seat</span></li>';
+  far.innerHTML = others.length ? others.slice(0, half).map(seat).join("") : openSeat;
+  near.innerHTML = (own ? seat(own) : "") + others.slice(half).map(seat).join("");
+}
+
+function stopObserver() {
+  observerStarted = 0;
+  lastMediaTime = -1;
+  observerHls?.destroy();
+  observerHls = null;
+  observerVideo.pause();
+  observerVideo.removeAttribute("src");
+  observerVideo.load();
+}
+
+function reconnectObserver() {
+  stopObserver();
+  observerNextStart = Date.now() + 3500;
+}
+
+function startObserver(stream) {
+  observerStarted = Date.now();
+  const source = new URL(stream.path, "https://playground.blupe.io").href;
+  if (window.Hls?.isSupported()) {
+    const client = new window.Hls({ enableWorker: false, lowLatencyMode: true, liveSyncDuration: 1,
+      liveMaxLatencyDuration: 4, maxBufferLength: 6, backBufferLength: 0 });
+    observerHls = client;
+    client.on(window.Hls.Events.ERROR, (_, data) => {
+      if (observerHls === client && data.fatal) reconnectObserver();
+    });
+    client.loadSource(source);
+    client.attachMedia(observerVideo);
+  } else if (observerVideo.canPlayType("application/vnd.apple.mpegurl")) {
+    observerVideo.src = source;
+  } else {
+    observerStarted = 0;
+    observerNextStart = Infinity;
+  }
+}
+
+function paintObserver() {
+  const stream = observerStreams[cameraRobot];
+  const { videoWidth: width, videoHeight: height, currentTime } = observerVideo;
+  if (!stream || !observerStarted || !width || !height || currentTime === lastMediaTime || observerVideo.readyState < 2) return;
+  // Playground's 2560×1080 atlas stores the room-facing Observer at (0,0) in a 1920×1080 tile.
+  if (stream.atlas && (width !== 2560 || height !== 1080)) return;
+  const viewWidth = stream.atlas ? 1920 : width;
+  if (observerFrame.width !== viewWidth || observerFrame.height !== height) {
+    observerFrame.width = viewWidth;
+    observerFrame.height = height;
+  }
+  observerFrame.getContext("2d", { alpha: false }).drawImage(observerVideo, 0, 0, viewWidth, height, 0, 0, viewWidth, height);
+  lastMediaTime = currentTime;
+  observerLastFrame = Date.now();
+  observerFrame.hidden = false;
+  byId("room-feed").hidden = true;
+  byId("camera-empty").hidden = true;
+  cameraStatus("live", "Observer view · Live");
+}
+
 function chooseCamera(robot) {
   if (cameraRobot === robot?.id) return;
   cameraRobot = robot?.id;
+  stopObserver();
+  observerLastFrame = 0;
+  observerNextStart = 0;
+  observerFrame.hidden = true;
   const image = byId("room-feed");
   if (cameraImage) URL.revokeObjectURL(cameraImage);
   cameraImage = null;
   image.removeAttribute("src");
   image.hidden = true;
   byId("camera-empty").hidden = false;
-  byId("camera-empty").textContent = robot ? "Connecting to the robot camera…" : "No robot camera available.";
+  byId("camera-empty").textContent = robot ? "Connecting to the Observer camera…" : "No Observer camera available.";
   byId("camera-station").textContent = robot?.label ?? "";
-  cameraStatus("waiting", robot ? "Connecting" : "Camera unavailable");
+  cameraStatus("waiting", robot ? "Observer view · Connecting" : "Observer unavailable");
   nextCameraCheck = 0;
 }
 
 async function updateCamera() {
-  if (!cameraRobot || cameraPending || document.hidden || Date.now() < nextCameraCheck) return;
+  if (!cameraRobot || document.hidden) return;
+  const now = Date.now();
+  const stream = observerStreams[cameraRobot];
+  if (stream && !observerStarted && now >= observerNextStart) startObserver(stream);
+  if (observerStarted && now - Math.max(observerStarted, observerLastFrame) > 14_000) reconnectObserver();
+  if (observerLastFrame && now - observerLastFrame < 3000 ||
+      observerStarted && now - observerStarted < 5000 || cameraPending || now < nextCameraCheck) return;
   const robot = cameraRobot;
   cameraPending = true;
   try {
     const response = await fetch(`/api/camera?robot=${encodeURIComponent(robot)}`, { signal: AbortSignal.timeout(9000) });
     if (!response.ok || !response.headers.get("content-type")?.startsWith("image/jpeg")) throw Error("No camera signal");
     const image = await response.blob();
-    if (cameraRobot !== robot) return;
+    if (cameraRobot !== robot || Date.now() - observerLastFrame < 3000) return;
     const nextImage = URL.createObjectURL(image);
     byId("room-feed").src = nextImage;
     byId("room-feed").hidden = false;
+    observerFrame.hidden = true;
     byId("camera-empty").hidden = true;
     if (cameraImage) URL.revokeObjectURL(cameraImage);
     cameraImage = nextImage;
-    cameraStatus("live", "Live");
-    nextCameraCheck = Date.now() + 450;
+    cameraStatus("live", "Observer view · Live snapshot");
+    nextCameraCheck = Date.now() + 1100;
   } catch {
-    if (cameraRobot !== robot) return;
-    cameraStatus("waiting", cameraImage ? "Reconnecting · last frame" : "Camera unavailable");
-    if (!cameraImage) byId("camera-empty").textContent = "Waiting for a camera signal…";
-    nextCameraCheck = Date.now() + 2000;
+    if (cameraRobot !== robot || Date.now() - observerLastFrame < 3000) return;
+    const hasFrame = cameraImage || observerLastFrame;
+    cameraStatus("waiting", hasFrame ? "Observer view · Reconnecting (last frame)" : "Observer unavailable");
+    if (!hasFrame) byId("camera-empty").textContent = "Waiting for the Observer camera…";
+    nextCameraCheck = Date.now() + 3500;
   } finally {
     cameraPending = false;
   }
@@ -178,6 +273,7 @@ function render() {
   byId("new-proposal").hidden = !game.player;
   byId("suggest").hidden = !game.player || queued.length > 0;
   byId("balance").textContent = game.player ? game.player.balance + " chips" : "";
+  renderTable(game.table);
   byId("connection").textContent = !game.ready ? "BluPe hardware connection is awaiting configuration."
     : game.launchOptions?.rosterStatus !== "live" ? "Robot list temporarily unavailable." : "";
   renderFeatured(active ?? queued[0] ?? proposals.find(round => !round.needsSettings) ?? proposals[0]);
@@ -392,6 +488,17 @@ byId("expand-camera").onclick = async () => {
 };
 document.addEventListener("fullscreenchange", () => {
   byId("expand-camera").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+});
+observerVideo.addEventListener("loadedmetadata", () => observerVideo.play().catch(() => {}));
+observerVideo.addEventListener("error", () => { if (observerStarted) reconnectObserver(); });
+if (typeof observerVideo.requestVideoFrameCallback === "function") {
+  const nextFrame = () => { paintObserver(); observerVideo.requestVideoFrameCallback(nextFrame); };
+  observerVideo.requestVideoFrameCallback(nextFrame);
+} else {
+  observerVideo.addEventListener("timeupdate", paintObserver);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && observerStarted) stopObserver();
 });
 byId("suggest").onclick = async () => {
   byId("suggest").disabled = true;

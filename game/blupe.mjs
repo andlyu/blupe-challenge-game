@@ -1,4 +1,5 @@
 const GOOGLE = "https://generativelanguage.googleapis.com";
+const SESSION_API = "https://yam-session-api.n5hthc3gj4cqy.us-east-1.cs.amazonlightsail.com";
 const RUN_TIME = { min: 60, max: 600, default: 300, step: 60 };
 const REMOTE_ACTIVE = new Set(["queued", "preparing", "running"]);
 const ARCHIVE_PATH = "/datasets/andlyu/Public-YAM-runs/resolve/main/";
@@ -135,16 +136,10 @@ async function launchCatalog(env, now, includeControllers) {
   return { robots, rosterStatus, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
 }
 
-async function readSpectatorFrame(env, entry, robotId) {
-  // Use the Playground's anonymous visitor and advertised camera, separate from a runner's session.
-  const visitor = entry.visitor ?? await runnerSession(env, robotId);
-  entry.visitor = visitor;
-  if (!/^[a-z0-9_-]{1,64}$/i.test(visitor.camera ?? "")) return null;
-  const url = new URL(`/api/monitor/cameras/${encodeURIComponent(visitor.camera)}`, blupeOrigin(env));
-  url.searchParams.set("robot_id", robotId);
-  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6_000),
-    headers: { Cookie: visitor.cookie, "X-Blupe-Robot": robotId } });
-  if (res.status === 401) entry.visitor = null;
+async function readSpectatorFrame(robotId) {
+  // Use the dedicated public Observer camera as the still-image fallback for the live stream.
+  const url = `${SESSION_API}/v1/robots/${encodeURIComponent(robotId)}/cameras/observer.jpg`;
+  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6_000) });
   if (!res.ok || res.headers.get("content-type")?.split(";")[0] !== "image/jpeg" ||
       Number(res.headers.get("content-length")) > 1_000_000) {
     await res.body?.cancel();
@@ -164,7 +159,7 @@ async function spectatorFrame(env, robotId) {
   if (!spectatorCache.has(key)) spectatorCache.set(key, { until: 0 });
   const entry = spectatorCache.get(key);
   if (entry.until <= Date.now() && !entry.pending) {
-    entry.pending = readSpectatorFrame(env, entry, robotId).catch(() => null).then(bytes => {
+    entry.pending = readSpectatorFrame(robotId).catch(() => null).then(bytes => {
       entry.bytes = bytes;
       entry.until = Date.now() + (bytes ? 450 : 1800);
     }).finally(() => { entry.pending = null; });
