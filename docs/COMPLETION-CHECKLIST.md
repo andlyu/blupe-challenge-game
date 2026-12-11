@@ -502,6 +502,10 @@ before any completion claim.
 
 - Public revision `caa2c6e9d6e15b8e487ba5ba65d1e1735c452a4e` displayed four seat banks and the live 1920×1080 Robo-house Observer view. An isolated four-player browser fixture confirmed seats on all sides at desktop width and above and below the screen at 390 px, with zero horizontal overflow. A lone test player saw their own seat and “Waiting for players.” Eleven Worker tests passed. No physical run was part of this check.
 
+### December 11, 2026 illustrated characters and reactions
+
+- Public revision `7bc5d91ef9290823f7d8a51d9dbdb6ed17fb4a28` served the matching portrait sheet as WebP and retained live Robo-house Observer playback. An isolated two-player browser fixture showed distinct named portraits and verified Wave and Cheer appeared on the sender’s seat for the other player. The 390 px fixture fit without horizontal overflow. Twelve Worker tests passed, including reaction expiry and anonymous visibility. No physical run was part of this check.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
