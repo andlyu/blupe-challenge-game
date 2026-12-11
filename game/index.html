@@ -11,19 +11,46 @@
 <body>
   <header class="bar">
     <a class="brand" href="/">BluPe <span>Challenge Game</span></a>
-    <div class="account"><span id="balance"></span><button id="join" type="button">Join Game</button></div>
+    <div class="account"><a class="link bet-shortcut" href="#featured">Bet</a><span id="balance"></span><button id="join" type="button">Join Game</button></div>
   </header>
   <main>
-    <section class="intro">
-      <p class="label">REAL ROBOT ARMS · VIRTUAL CHIPS</p>
-      <h1>What can the robot do?</h1>
-      <p>Propose a challenge. Pick a side. Watch it play out on BluPe.</p>
-      <p id="connection" role="status"></p>
-    </section>
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-    <section class="arena" aria-labelledby="arena-title">
-      <h2 id="arena-title">Live arena</h2>
-      <div id="arena"><p class="placeholder">Checking for a run…</p></div>
+    <div class="room">
+      <section id="camera" class="camera" aria-labelledby="camera-title">
+        <div class="camera-bar"><h1 id="camera-title">Robot camera</h1><span>Observer view</span></div>
+        <figure class="camera-frame">
+          <img id="room-feed" alt="Overhead view of the BluPe robot arms" hidden>
+          <p id="camera-empty">Connecting to the robot camera…</p>
+          <figcaption id="camera-status" role="status" data-state="waiting">Connecting</figcaption>
+        </figure>
+        <div class="camera-bar camera-footer"><p id="camera-station"></p><button id="expand-camera" class="quiet" type="button" hidden>Full screen</button></div>
+      </section>
+      <section class="bet-panel" id="featured" aria-labelledby="featured-title">
+        <p class="bet-status" id="featured-status">Featured challenge</p>
+        <h2 id="featured-title">Checking for a challenge…</h2>
+        <p id="featured-settings"></p>
+        <div class="pot" id="featured-pot" hidden>
+          <div class="pot-counts"><span>Yes <strong id="featured-yes">0</strong></span><span>No <strong id="featured-no">0</strong></span></div>
+          <progress id="featured-split" value="0" max="1" aria-label="Share of chips on Yes"></progress>
+          <p>Virtual chips in the pot</p>
+        </div>
+        <form id="featured-form" hidden>
+          <fieldset>
+            <legend>Pick a side</legend>
+            <div class="bet-sides"><button id="pick-yes" class="quiet" type="button" aria-pressed="false">Yes</button><button id="pick-no" class="quiet" type="button" aria-pressed="false">No</button></div>
+          </fieldset>
+          <label class="bet-stake" for="featured-chips">Stake <span><input id="featured-chips" type="number" min="1" step="1" value="5" required> chips</span></label>
+          <button id="place-bet" type="submit">Join to bet</button>
+        </form>
+        <button id="featured-configure" class="quiet" type="button" hidden>Choose run settings</button>
+        <p id="featured-position" class="bet-status" role="status" hidden></p>
+        <p id="featured-error" class="form-error" role="alert" hidden></p>
+        <p id="connection" role="status"></p>
+      </section>
+    </div>
+    <section id="active-arena" class="arena" aria-labelledby="arena-title" hidden>
+      <h2 id="arena-title">Current run</h2>
+      <div id="arena"></div>
     </section>
     <div class="columns">
       <section aria-labelledby="queue-title">

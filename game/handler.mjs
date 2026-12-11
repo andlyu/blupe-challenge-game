@@ -15,7 +15,7 @@ const reply = (data, status = 200, headers = {}) =>
 function frontend(body, type) {
   return new Response(body, { headers: { "Content-Type": type,
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
-    "Content-Security-Policy": "default-src 'self'; connect-src 'self'; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'" } });
+    "Content-Security-Policy": "default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'" } });
 }
 
 async function join(env, input, request, existing) {
@@ -99,8 +99,12 @@ export default {
     if (request.method === "GET" && url.pathname === "/") return frontend(HTML, "text/html; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/game.css") return frontend(CSS, "text/css; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/game.js") return frontend(BROWSER, "text/javascript; charset=utf-8");
-    if (!["/api/game", "/api/feed"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/api/game", "/api/camera", "/api/feed"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     try {
+      if (url.pathname === "/api/camera") {
+        if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+        return await spectatorFrame(env, url.searchParams.get("robot"));
+      }
       if (url.pathname === "/api/feed" && request.method === "GET") {
         const { state } = await readRoom(env.DB);
         const round = state.rounds.find(item => item.id === url.searchParams.get("round"));

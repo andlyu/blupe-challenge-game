@@ -270,3 +270,41 @@ test("Gemini drafts challenges in an empty room without registering a spectator"
   assert.equal(data.rounds[0].question, "Will the block finish in the tray?");
   assert.equal(data.rounds[0].qualified, false);
 });
+
+test("spectators can view the physical camera between runs without a player or runner session", async context => {
+  const { env } = start();
+  const upstream = "https://spectator.example.test";
+  env.BLUPE_RUNNER_ORIGIN = upstream;
+  let sessions = 0, frames = 0;
+  const jpeg = new Uint8Array([255, 216, 255, 217]);
+  context.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    assert.equal(url.origin, upstream);
+    if (url.pathname === "/api/robots") return Response.json({ robots: [{ id: "yam-1", hardware: "yam", connected: true }] });
+    if (url.pathname === "/api/session") {
+      sessions++;
+      assert.equal(init.body, "{}");
+      assert.equal(init.headers.get("Cookie"), null);
+      return Response.json({ csrf: "spectator", simulation: false, robot_id: "yam-1", cameras: ["left", "top"] },
+        { headers: { "set-cookie": "visitor=anonymous; Path=/" } });
+    }
+    assert.equal(url.pathname, "/api/monitor/cameras/top");
+    assert.equal(url.searchParams.get("robot_id"), "yam-1");
+    assert.equal(init.headers.Cookie, "visitor=anonymous");
+    frames++;
+    return new Response(jpeg, { headers: { "content-type": "image/jpeg" } });
+  });
+  const camera = (robotId, method = "GET") => worker.fetch(new Request(`${origin}/api/camera?robot=${robotId}`, {
+    method, headers: { Cookie: "blupe_game=private-player-cookie" }
+  }), env, {});
+  const results = await Promise.all([camera("yam-1"), camera("yam-1")]);
+  for (const res of results) {
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("set-cookie"), null);
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), jpeg);
+  }
+  assert.equal(sessions, 1);
+  assert.equal(frames, 1);
+  assert.equal((await camera("unlisted-robot")).status, 404);
+  assert.equal((await camera("yam-1", "POST")).status, 405);
+});

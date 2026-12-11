@@ -2,6 +2,8 @@
 
 A public game for watching physical BluPe YAM runs and staking virtual poker chips. Spectators can watch anonymously. Join Game records a player's name and email and issues 100 game-only chips. Players choose a robot, runner, and whole-minute time limit before accepting bets. The room queues challenges with stakes on both sides. Gemini 3.8 Flash judges the matched replay. Any joined player can propose an override, and one other player can veto it.
 
+The room shows the shared robot camera beside the featured challenge. Use Full screen for a room display, or open the game on a phone to bet. The camera remains visible while no run is active. The featured round follows the active run, then the top of the queue when the room is idle.
+
 The pilot runs block-and-tray challenges. A player selects the challenge setup and success rule, and BluPe executes the corresponding block-placement task. A verdict of Unclear settles as No unless an override goes through. Players have 30 seconds to propose an override and a further 30 seconds to veto one that is proposed.
 
 ## Build and hosting

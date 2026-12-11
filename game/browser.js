@@ -11,7 +11,8 @@ let game, lastProjection = "", serverOffset = 0, refreshing = false;
 let lastLaunchOptions = "", submittingProposal = false;
 let pendingKeyRound = null, configuringRound = null;
 const amount = new Map();
-let feedTick = 0;
+let featured, selectedSide, betting = false;
+let cameraRobot, cameraImage, cameraPending = false, nextCameraCheck = 0;
 
 function message(text) {
   const notice = byId("notice");
@@ -45,10 +46,11 @@ function launchSettings(round) {
 
 function roundCard(round, queue, active) {
   const actions = game.player && round.phase === "open";
+  const isFeatured = round.id === featured?.id;
   const stake = round.stake ? `<p>Your stake: ${round.stake} chips on ${round.side.toUpperCase()}</p>` : "";
   const choice = actions && !round.needsSettings ? `<div class="controls">
-    <input type="number" min="1" max="10000" step="1" aria-label="Chips to stake" data-chips="${escaped(round.id)}" value="${escaped(amount.get(round.id) ?? 5)}">
-    ${button("yes", round.id, "Bet Yes", round.side === "no")}${button("no", round.id, "Bet No", round.side === "yes")}
+    ${isFeatured ? '<a class="link" href="#featured">Bet on this challenge</a>' : `<input type="number" min="1" max="10000" step="1" aria-label="Chips to stake" data-chips="${escaped(round.id)}" value="${escaped(amount.get(round.id) ?? 5)}">
+    ${button("yes", round.id, "Bet Yes", round.side === "no")}${button("no", round.id, "Bet No", round.side === "yes")}`}
     ${queue ? button("prioritize", round.id, "Move first", true) : ""}
     ${button("remove", round.id, "Remove", true)}
     ${queue && game.ready && !active ? button("start", round.id, "Run on BluPe") : ""}
@@ -60,8 +62,7 @@ function roundCard(round, queue, active) {
 }
 
 function activeCard(round) {
-  const media = round.video ? `<video controls preload="metadata" src="${escaped(round.video)}"></video>`
-    : round.feed && round.phase === "running" ? '<img class="feed" id="live-feed" alt="Live BluPe arm camera">' : "";
+  const media = round.video ? `<video controls preload="metadata" src="${escaped(round.video)}"></video>` : "";
   const result = round.verdict ? `<p><strong>Gemini: ${escaped(round.verdict.toUpperCase())}</strong> · ${escaped(round.reason)}</p>
     <p>${escaped(round.evidence)} · ${escaped(round.judgeVersion ?? game.judge)}</p>` : "";
   const review = round.phase === "review" ? `<p><strong id="timer"></strong> · ${round.override
@@ -72,6 +73,97 @@ function activeCard(round) {
   return `<h3>${escaped(round.question)}</h3><p>${[stages[round.phase],round.runner,round.approach,round.station].filter(Boolean).map(escaped).join(" · ")}</p>
     ${launchSettings(round)}<p>${escaped(round.message)}</p>${media}${result}${review}
     ${round.canStop ? button("stop", round.id, "Stop run", true) : ""}`;
+}
+
+function showBetError(text) {
+  byId("featured-error").textContent = text;
+  byId("featured-error").hidden = !text;
+}
+
+function renderFeatured(round) {
+  if (round?.id !== featured?.id) {
+    selectedSide = null;
+    byId("featured-chips").value = Math.min(game.player?.balance || 5, 5);
+    showBetError("");
+  }
+  featured = round;
+  const ready = round?.phase === "open" && !round.needsSettings;
+  const neverOpened = round?.phase === "open" && round.needsSettings;
+  byId("featured-status").textContent = ready ? "Bets open" : neverOpened ? "Awaiting run settings"
+    : stages[round?.phase] || "Featured challenge";
+  byId("featured-title").textContent = round?.question || "No challenge yet";
+  byId("featured-settings").textContent = [round?.robotLabel, round?.policyLabel,
+    round?.duration ? `${round.duration / 60} min` : null].filter(Boolean).join(" · ") ||
+    (neverOpened ? "A player can choose the robot, runner, and time limit to open betting." : "");
+  byId("featured-pot").hidden = !round || neverOpened;
+  const yes = round?.totals.yes ?? 0, no = round?.totals.no ?? 0;
+  byId("featured-yes").textContent = yes;
+  byId("featured-no").textContent = no;
+  byId("featured-split").value = yes + no ? yes / (yes + no) : 0;
+  byId("featured-form").hidden = !ready;
+  byId("featured-configure").hidden = !neverOpened;
+  byId("featured-configure").textContent = game.player ? "Choose run settings" : "Join to set up this bet";
+  if (round?.side) selectedSide = round.side;
+  for (const side of ["yes", "no"]) {
+    const pick = byId(`pick-${side}`);
+    pick.setAttribute("aria-pressed", String(selectedSide === side));
+    pick.disabled = Boolean(round?.side && side !== round.side);
+  }
+  const balance = game.player?.balance ?? 100;
+  byId("featured-chips").max = Math.max(1, balance);
+  byId("place-bet").disabled = betting || balance === 0;
+  byId("place-bet").textContent = !game.player ? "Join to bet" : round?.stake ? "Add chips" : "Place bet";
+  byId("featured-position").textContent = round?.stake ? `${round.stake} chips on ${round.side === "yes" ? "Yes" : "No"}.` : "";
+  byId("featured-position").hidden = !round?.stake;
+}
+
+function cameraStatus(state, text) {
+  const status = byId("camera-status");
+  if (status.dataset.state === state && status.textContent === text) return;
+  status.dataset.state = state;
+  status.textContent = text;
+}
+
+function chooseCamera(robot) {
+  if (cameraRobot === robot?.id) return;
+  cameraRobot = robot?.id;
+  const image = byId("room-feed");
+  if (cameraImage) URL.revokeObjectURL(cameraImage);
+  cameraImage = null;
+  image.removeAttribute("src");
+  image.hidden = true;
+  byId("camera-empty").hidden = false;
+  byId("camera-empty").textContent = robot ? "Connecting to the robot camera…" : "No robot camera available.";
+  byId("camera-station").textContent = robot?.label ?? "";
+  cameraStatus("waiting", robot ? "Connecting" : "Camera unavailable");
+  nextCameraCheck = 0;
+}
+
+async function updateCamera() {
+  if (!cameraRobot || cameraPending || document.hidden || Date.now() < nextCameraCheck) return;
+  const robot = cameraRobot;
+  cameraPending = true;
+  try {
+    const response = await fetch(`/api/camera?robot=${encodeURIComponent(robot)}`, { signal: AbortSignal.timeout(9000) });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("image/jpeg")) throw Error("No camera signal");
+    const image = await response.blob();
+    if (cameraRobot !== robot) return;
+    const nextImage = URL.createObjectURL(image);
+    byId("room-feed").src = nextImage;
+    byId("room-feed").hidden = false;
+    byId("camera-empty").hidden = true;
+    if (cameraImage) URL.revokeObjectURL(cameraImage);
+    cameraImage = nextImage;
+    cameraStatus("live", "Live");
+    nextCameraCheck = Date.now() + 450;
+  } catch {
+    if (cameraRobot !== robot) return;
+    cameraStatus("waiting", cameraImage ? "Reconnecting · last frame" : "Camera unavailable");
+    if (!cameraImage) byId("camera-empty").textContent = "Waiting for a camera signal…";
+    nextCameraCheck = Date.now() + 2000;
+  } finally {
+    cameraPending = false;
+  }
 }
 
 function render() {
@@ -87,12 +179,17 @@ function render() {
   byId("suggest").hidden = !game.player || queued.length > 0;
   byId("balance").textContent = game.player ? game.player.balance + " chips" : "";
   byId("connection").textContent = !game.ready ? "BluPe hardware connection is awaiting configuration."
-    : game.launchOptions?.rosterStatus !== "live" ? "Live robot status is temporarily unavailable." : "";
+    : game.launchOptions?.rosterStatus !== "live" ? "Robot list temporarily unavailable." : "";
+  renderFeatured(active ?? queued[0] ?? proposals.find(round => !round.needsSettings) ?? proposals[0]);
+  const robots = game.launchOptions?.robots ?? [];
+  const selected = robots.find(robot => robot.id === featured?.robotId);
+  const defaultCamera = robots.find(robot => robot.connected) ?? selected ?? robots[0];
+  chooseCamera(selected && (active || selected.connected) ? selected : defaultCamera);
   const arenaKey = JSON.stringify(active ?? null);
+  byId("active-arena").hidden = !active;
   if (byId("arena").dataset.current !== arenaKey) {
-    byId("arena").innerHTML = active ? activeCard(active) : '<p class="placeholder">No run in progress.</p>';
+    byId("arena").innerHTML = active ? activeCard(active) : "";
     byId("arena").dataset.current = arenaKey;
-    feedTick = 0;
   }
   byId("queue").innerHTML = queued.map(round => roundCard(round, true, active)).join("") ||
     '<p class="placeholder">Challenges with chips on both sides appear here.</p>';
@@ -114,10 +211,7 @@ function tick() {
   const active = game.rounds.find(round => activePhases.has(round.phase));
   const timer = byId("timer");
   if (timer && active?.reviewEnds) timer.textContent = Math.max(0, Math.ceil((active.reviewEnds - (Date.now() + serverOffset)) / 1000)) + " seconds";
-  if (byId("live-feed") && active?.feed && Date.now() - feedTick > 1800) {
-    byId("live-feed").src = active.feed + "&t=" + Date.now();
-    feedTick = Date.now();
-  }
+  updateCamera();
 }
 
 function fillSelect(select, items, placeholder) {
@@ -251,6 +345,54 @@ function showProposal(round) {
   byId("proposal-dialog").showModal();
 }
 byId("new-proposal").onclick = () => showProposal();
+byId("featured-configure").onclick = () => {
+  if (game.player) showProposal(featured);
+  else byId("join-dialog").showModal();
+};
+for (const side of ["yes", "no"]) {
+  byId(`pick-${side}`).onclick = () => {
+    selectedSide = side;
+    showBetError("");
+    renderFeatured(featured);
+  };
+}
+byId("featured-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const round = featured;
+  if (!round || round.phase !== "open" || round.needsSettings || betting) return;
+  if (!game.player) { byId("join-dialog").showModal(); return; }
+  if (!selectedSide) {
+    showBetError("Pick Yes or No to place a bet.");
+    byId("pick-yes").focus();
+    return;
+  }
+  betting = true;
+  showBetError("");
+  renderFeatured(round);
+  try {
+    await ask("bet", { round: round.id, side: selectedSide, amount: byId("featured-chips").valueAsNumber });
+    if (featured?.id === round.id && game.player.balance > 0) {
+      const chips = byId("featured-chips");
+      chips.value = Math.min(chips.valueAsNumber, game.player.balance);
+    }
+  } catch (error) {
+    if (featured?.id === round.id) showBetError(error.message);
+    else message(error.message);
+  } finally {
+    betting = false;
+    renderFeatured(featured);
+  }
+});
+byId("expand-camera").hidden = !document.fullscreenEnabled;
+byId("expand-camera").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await byId("camera").requestFullscreen();
+  } catch (error) { message(error.message); }
+};
+document.addEventListener("fullscreenchange", () => {
+  byId("expand-camera").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+});
 byId("suggest").onclick = async () => {
   byId("suggest").disabled = true;
   try { await ask("suggest"); message(""); }

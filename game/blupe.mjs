@@ -15,6 +15,7 @@ const RUNNER_POLICIES = [
 ].map(policy => ({ ...policy, model: policy.id, requiresKey: true }));
 const robotCache = new Map();
 const controllerCache = new Map();
+const spectatorCache = new Map();
 
 function runnerReady(env) {
   return Boolean(env.BLUPE_RUNNER_ORIGIN && env.GEMINI_API_KEY);
@@ -132,6 +133,45 @@ async function launchCatalog(env, now, includeControllers) {
   const direct = env.BLUPE_RUNNER_ORIGIN && includeControllers
     ? (await Promise.all(robots.map(robot => controllerChoices(env, robot, now)))).flat() : [];
   return { robots, rosterStatus, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
+}
+
+async function readSpectatorFrame(env, entry, robotId) {
+  // Use the Playground's anonymous visitor and advertised camera, separate from a runner's session.
+  const visitor = entry.visitor ?? await runnerSession(env, robotId);
+  entry.visitor = visitor;
+  if (!/^[a-z0-9_-]{1,64}$/i.test(visitor.camera ?? "")) return null;
+  const url = new URL(`/api/monitor/cameras/${encodeURIComponent(visitor.camera)}`, blupeOrigin(env));
+  url.searchParams.set("robot_id", robotId);
+  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6_000),
+    headers: { Cookie: visitor.cookie, "X-Blupe-Robot": robotId } });
+  if (res.status === 401) entry.visitor = null;
+  if (!res.ok || res.headers.get("content-type")?.split(";")[0] !== "image/jpeg" ||
+      Number(res.headers.get("content-length")) > 1_000_000) {
+    await res.body?.cancel();
+    return null;
+  }
+  const bytes = await res.arrayBuffer();
+  return bytes.byteLength > 2 && bytes.byteLength <= 1_000_000 ? bytes : null;
+}
+
+async function spectatorFrame(env, robotId) {
+  if (!env.BLUPE_RUNNER_ORIGIN || !robotId || !/^[a-z0-9_-]{1,80}$/i.test(robotId)) {
+    return new Response(null, { status: 404 });
+  }
+  const { robots } = await selectRobots(env, Date.now());
+  if (!robots.some(robot => robot.id === robotId)) return new Response(null, { status: 404 });
+  const key = blupeOrigin(env) + "/" + robotId;
+  if (!spectatorCache.has(key)) spectatorCache.set(key, { until: 0 });
+  const entry = spectatorCache.get(key);
+  if (entry.until <= Date.now() && !entry.pending) {
+    entry.pending = readSpectatorFrame(env, entry, robotId).catch(() => null).then(bytes => {
+      entry.bytes = bytes;
+      entry.until = Date.now() + (bytes ? 450 : 1800);
+    }).finally(() => { entry.pending = null; });
+  }
+  await entry.pending;
+  return new Response(entry.bytes ?? null, { status: entry.bytes ? 200 : 503,
+    headers: { ...(entry.bytes ? { "Content-Type": "image/jpeg" } : {}), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
 function launchSelection(input, catalog) {
