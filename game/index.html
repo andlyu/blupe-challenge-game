@@ -18,7 +18,13 @@
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
     <div class="room">
       <section id="camera" class="camera" aria-labelledby="camera-title">
-        <div class="camera-bar"><h1 id="camera-title">At the table</h1><span id="table-status" role="status">Waiting for players</span></div>
+        <div class="camera-bar">
+          <h1 id="camera-title">At the table</h1>
+          <div class="camera-statuses">
+            <span id="camera-status" class="observer-tag" role="status" data-state="waiting">Observer view · Connecting</span>
+            <span id="table-status" role="status">Waiting for players</span>
+          </div>
+        </div>
         <div class="watch-table" id="watch-table">
           <div class="seats-across" id="seats-across" hidden>
             <ul class="seat-rail" id="far-seats" aria-label="Seats above the screen" hidden></ul>
@@ -30,7 +36,6 @@
             <canvas id="observer-frame" role="img" aria-label="Live Observer view of the BluPe robot arms" hidden></canvas>
             <img id="room-feed" alt="Observer view of the BluPe robot arms" hidden>
             <p id="camera-empty">Connecting to the Observer camera…</p>
-            <figcaption id="camera-status" role="status" data-state="waiting">Observer view · Connecting</figcaption>
           </figure>
           <ul class="seat-rail" id="near-seats" aria-label="Seats below the screen" hidden></ul>
         </div>

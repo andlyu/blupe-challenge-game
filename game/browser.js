@@ -146,8 +146,8 @@ function renderTable(table) {
     const name = member.name ?? `Seat ${member.number}`;
     return `<li class="seat ${member.mine ? "seat-you" : ""}"${reaction ? ` data-reacted-at="${escaped(member.reactedAt)}"` : ""}>
       <span class="seat-avatar" data-portrait="${portrait}" aria-hidden="true">${reaction ? `<span class="seat-reaction">${reaction}</span>` : ""}</span>
-      <span class="seat-name">${escaped(name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}${member.demo ? ' <span class="seat-demo">Demo</span>' : ""}</span>
-      <span class="seat-chips">${chipNumber.format(member.chips)} chips</span></li>`;
+      <span class="seat-label"><span class="seat-name">${escaped(name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}${member.demo ? ' <span class="seat-demo">Demo</span>' : ""}</span>
+      <span class="seat-chips">${chipNumber.format(member.chips)} chips</span></span></li>`;
   };
   const others = seats.filter(member => !member.mine);
   const flankCount = others.length > 1 ? 2 : 0;
