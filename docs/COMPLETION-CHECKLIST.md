@@ -514,6 +514,12 @@ before any completion claim.
 
 - Public revision `2540b0aa783c6ada1634d78ead5c8f8575a0c3fd` placed seats and chip labels against the live Observer frame. Desktop and 390 px browser checks confirmed that each seat intersected a video edge, the center view played, and the room had no horizontal overflow. Twelve Worker tests passed.
 
+### December 11, 2026 prompt and model proposals
+
+- The [public game](https://blupe-challenge-game.andlyu.chatgpt.site/) on revision `93bd89595ad00d180d1f6b7d97a9bc071473d0d8` showed three Gemini-generated prompts ready for virtual bets, one each for Dream-1, Astra, and Gemini. The Observer view played. The old open Opus proposals moved to history, and the staked round reported that chips were returned.
+- Anonymous Playground session metadata advertised `dreamlabs/dream-1-beta`, `gpt-6-astra`, and `gemini-4-argon` on both YAM stations. Gemini 3.8 Flash remains the replay judge. The proposal form preselects robot and duration and allows players to change both.
+- An isolated browser posted a multiline prompt with Gemini while the run settings were collapsed, then put five chips on Yes and showed the balance drop to 95. Thirteen Worker tests passed, covering the prompt passed to dispatch and judging, model selection, and the retired-model refund. A physical run was outside this verification.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
