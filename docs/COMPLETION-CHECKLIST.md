@@ -510,6 +510,10 @@ before any completion claim.
 
 - Public revision `a6525ebb1c3f43c8e7629147e0b63766aa3ad047` showed a numbered real seat and three labeled demo seats with 100 chips each beside the live Robo-house feed. At 390 px all four chip stacks were visible without horizontal overflow. Twelve Worker tests verified that demo characters step aside at two real players, display names remain scoped to joined players, and visible balances follow bets, refunds, and settlement.
 
+### December 11, 2026 overlapping table seats
+
+- Public revision `2540b0aa783c6ada1634d78ead5c8f8575a0c3fd` placed seats and chip labels against the live Observer frame. Desktop and 390 px browser checks confirmed that each seat intersected a video edge, the center view played, and the room had no horizontal overflow. Twelve Worker tests passed.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
