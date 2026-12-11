@@ -148,7 +148,7 @@ function updateProposalDuration() {
   if (!bounds) return;
   const duration = byId("proposal-duration");
   const min = bounds.min / 60;
-  const max = Math.min(bounds.max, policy?.maxDuration ?? bounds.max) / 60;
+  const max = (policy?.maxDuration ?? bounds.max) / 60;
   const defaultMinutes = Math.max(min, Math.min(max, (policy?.defaultDuration ?? bounds.default) / 60));
   duration.min = min;
   duration.max = max;
