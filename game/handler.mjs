@@ -9,7 +9,13 @@ async function playerSession(request) {
   return match ? sessionHash(match[1]) : null;
 }
 
-async function tablePresence(db, player, players, now) {
+const DEMO_SEATS = [
+  { name: "Pixel", portrait: 3, chips: STARTING_CHIPS, demo: true },
+  { name: "Scout", portrait: 5, chips: STARTING_CHIPS, demo: true },
+  { name: "Comet", portrait: 7, chips: STARTING_CHIPS, demo: true }
+];
+
+async function tablePresence(db, player, state, now) {
   if (player) {
     await db.prepare(`INSERT INTO table_presence (player_id, last_seen) VALUES (?, ?)
       ON CONFLICT(player_id) DO UPDATE SET last_seen = excluded.last_seen WHERE last_seen <= ?`)
@@ -17,12 +23,16 @@ async function tablePresence(db, player, players, now) {
   }
   const { results } = await db.prepare("SELECT player_id, reaction, reacted_at FROM table_presence WHERE last_seen > ?").bind(now - 45_000).all();
   const active = new Map(results.map(row => [row.player_id, row]));
-  const seated = players.flatMap((member, index) => active.has(member.id) ? [{ member, portrait: index % 9 }] : []);
-  return { count: seated.length, seats: player ? seated.map(({ member, portrait }) => {
+  const seats = state.players.flatMap((member, index) => {
+    if (!active.has(member.id)) return [];
+    const seat = { number: index + 1, portrait: index % 9, chips: balance(state, member.id) };
+    if (!player) return [seat];
     const { reaction, reacted_at: reactedAt } = active.get(member.id);
-    return { name: member.name, mine: member.id === player.id, portrait,
-      ...(reactedAt > now - 8000 ? { reaction, reactedAt } : {}) };
-  }) : [] };
+    return [{ ...seat, name: member.name, mine: member.id === player.id,
+      ...(reactedAt > now - 8000 ? { reaction, reactedAt } : {}) }];
+  });
+  const count = seats.length;
+  return { count, seats: count < 2 ? seats.concat(DEMO_SEATS) : seats };
 }
 
 const reply = (data, status = 200, headers = {}) =>
@@ -167,7 +177,7 @@ export default {
           }));
         }
         const [options, table] = await Promise.all([
-          launchCatalog(env, now, Boolean(player)), tablePresence(env.DB, player, state.players, now)
+          launchCatalog(env, now, Boolean(player)), tablePresence(env.DB, player, state, now)
         ]);
         return reply({ ...projection(state, player, now, runnerReady(env), options), table });
       }

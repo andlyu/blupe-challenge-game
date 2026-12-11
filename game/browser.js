@@ -14,6 +14,7 @@ const amount = new Map();
 let featured, selectedSide, betting = false;
 let lastAnnouncedReaction = 0;
 const reactionLabels = { wave: "Waved", cheer: "Cheered" };
+const chipNumber = new Intl.NumberFormat();
 let cameraRobot, cameraImage, cameraPending = false, nextCameraCheck = 0;
 const observerVideo = byId("observer-source");
 const observerFrame = byId("observer-frame");
@@ -136,34 +137,35 @@ function cameraStatus(state, text) {
 function renderTable(table) {
   const seats = table?.seats ?? [];
   const occupied = table?.count ?? 0;
-  const waiting = occupied < (game.player ? 2 : 1);
+  const waiting = occupied < 2;
   byId("table-status").textContent = waiting ? "Waiting for players" : `${occupied} seated`;
   byId("table-status").dataset.waiting = String(waiting);
   const seat = member => {
     const portrait = Number.isInteger(member.portrait) && member.portrait >= 0 && member.portrait < 9 ? member.portrait : 0;
     const reaction = Object.hasOwn(reactionLabels, member.reaction) ? reactionLabels[member.reaction] : "";
+    const name = member.name ?? `Seat ${member.number}`;
     return `<li class="seat ${member.mine ? "seat-you" : ""}"${reaction ? ` data-reacted-at="${escaped(member.reactedAt)}"` : ""}>
       <span class="seat-avatar" data-portrait="${portrait}" aria-hidden="true">${reaction ? `<span class="seat-reaction">${reaction}</span>` : ""}</span>
-      <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
+      <span class="seat-name">${escaped(name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}${member.demo ? ' <span class="seat-demo">Demo</span>' : ""}</span>
+      <span class="seat-chips">${chipNumber.format(member.chips)} chips</span></li>`;
   };
-  const openSeat = '<li class="seat seat-open"><span class="seat-avatar" aria-hidden="true"></span><span class="seat-name">Open seat</span></li>';
   const others = seats.filter(member => !member.mine);
   const flankCount = others.length > 1 ? 2 : 0;
   const across = others.slice(flankCount);
   const half = Math.ceil(across.length / 2);
   const near = seats.filter(member => member.mine).concat(across.slice(half));
   const rails = {
-    "far-seats": across.slice(0, half).map(seat).join("") || (waiting ? openSeat : ""),
+    "far-seats": across.slice(0, half).map(seat).join(""),
     "left-seats": flankCount ? seat(others[0]) : "",
     "right-seats": flankCount ? seat(others[1]) : "",
     "near-seats": near.map(seat).join("")
   };
-  byId("seats-across").hidden = !game.player;
+  byId("seats-across").hidden = seats.length === 0;
   byId("table-reactions").hidden = !game.player;
   byId("watch-table").dataset.lateral = String(flankCount > 0);
   for (const [id, html] of Object.entries(rails)) {
     const rail = byId(id);
-    rail.hidden = !game.player || !html;
+    rail.hidden = !html;
     if (rail.innerHTML !== html) rail.innerHTML = html;
   }
   const latest = seats.reduce((latest, seat) => seat.reactedAt > (latest?.reactedAt ?? 0) ? seat : latest, null);
@@ -293,7 +295,7 @@ function render() {
   byId("join").hidden = Boolean(game.player);
   byId("new-proposal").hidden = !game.player;
   byId("suggest").hidden = !game.player || queued.length > 0;
-  byId("balance").textContent = game.player ? game.player.balance + " chips" : "";
+  byId("balance").textContent = game.player ? chipNumber.format(game.player.balance) + " chips" : "";
   renderTable(game.table);
   byId("connection").textContent = !game.ready ? "BluPe hardware connection is awaiting configuration."
     : game.launchOptions?.rosterStatus !== "live" ? "Robot list temporarily unavailable." : "";

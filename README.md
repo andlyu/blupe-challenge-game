@@ -2,7 +2,7 @@
 
 A public game for watching physical BluPe YAM runs and staking virtual poker chips. Spectators can watch anonymously. Join Game records a player's name and email and issues 100 game-only chips. Players choose a robot, runner, and whole-minute time limit before accepting bets. The room queues challenges with stakes on both sides. Gemini 3.8 Flash judges the matched replay. Any joined player can propose an override, and one other player can veto it.
 
-The room shows the room-facing Observer camera beside the featured challenge. Join to see the active players seated around the view. A lone player sees “Waiting for players.” Use Full screen for a room display, or open the game on a phone to bet. The camera remains visible while no run is active. The featured round follows the active run, then the top of the queue when the room is idle.
+The room shows the room-facing Observer camera beside the featured challenge. Each occupied seat shows its available chips. Spectators see numbered real seats, and joined players see display names. Pixel, Scout, and Comet are labeled demo characters with 100 sample chips each. They appear while the room waits for two real players. Use Full screen for a room display, or open the game on a phone to bet. The featured round follows the active run, then the top of the queue when the room is idle.
 
 ## Character portraits
 

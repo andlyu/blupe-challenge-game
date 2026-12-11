@@ -53,17 +53,25 @@ function start() {
   return { request, player, round, bet, inject, env, sqlite };
 }
 
-test("joined players see the real active seats and anonymous spectators receive only a count", async () => {
+test("demo characters fill a waiting table and public seats show chips without player names", async () => {
   const { request, player, sqlite } = start();
-  assert.deepEqual((await request()).data.table, { count: 0, seats: [] });
+  const waiting = (await request()).data.table;
+  assert.equal(waiting.count, 0);
+  assert.deepEqual(waiting.seats.map(({ name, chips, demo }) => [name, chips, demo]), [
+    ["Pixel", 100, true], ["Scout", 100, true], ["Comet", 100, true]
+  ]);
   const one = await player("One");
-  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true, portrait: 0 }] });
+  const firstSeat = { number: 1, portrait: 0, chips: 100 };
+  const secondSeat = { number: 2, portrait: 1, chips: 100 };
+  const solo = { count: 1, seats: [{ ...firstSeat, name: "One", mine: true }, ...waiting.seats] };
+  assert.deepEqual((await request(one)).data.table, solo);
   const two = await player("Two");
-  assert.deepEqual((await request(two)).data.table, { count: 2, seats: [{ name: "One", mine: false, portrait: 0 }, { name: "Two", mine: true, portrait: 1 }] });
-  assert.deepEqual((await request(one)).data.table, { count: 2, seats: [{ name: "One", mine: true, portrait: 0 }, { name: "Two", mine: false, portrait: 1 }] });
-  assert.deepEqual((await request()).data.table, { count: 2, seats: [] });
+  assert.deepEqual((await request(two)).data.table, { count: 2, seats: [{ ...firstSeat, name: "One", mine: false }, { ...secondSeat, name: "Two", mine: true }] });
+  assert.deepEqual((await request(one)).data.table, { count: 2, seats: [{ ...firstSeat, name: "One", mine: true }, { ...secondSeat, name: "Two", mine: false }] });
+  assert.deepEqual((await request()).data.table, { count: 2, seats: [firstSeat, secondSeat] });
+  assert.equal(JSON.parse(sqlite.prepare("SELECT state FROM game_room WHERE id = 1").get().state).players.length, 2);
   sqlite.prepare("UPDATE table_presence SET last_seen = ?").run(Date.now() - 46_000);
-  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true, portrait: 0 }] });
+  assert.deepEqual((await request(one)).data.table, solo);
 });
 
 test("seat reactions reach joined players, expire, and stay out of the anonymous view", async () => {
@@ -78,7 +86,7 @@ test("seat reactions reach joined players, expire, and stay out of the anonymous
   assert.equal(seat.reaction, "wave");
   assert.equal(seat.mine, false);
   assert.equal((await request(one, { action: "react", reaction: "cheer" })).response.status, 429);
-  assert.deepEqual((await request()).data.table, { count: 2, seats: [] });
+  assert.ok((await request()).data.table.seats.every(seat => seat.reaction === undefined && seat.name === undefined));
   sqlite.prepare("UPDATE table_presence SET reacted_at = ? WHERE reaction = 'wave'").run(Date.now() - 9000);
   assert.equal((await request(two)).data.table.seats.find(member => member.name === "One").reaction, undefined);
   assert.equal((await request(one, { action: "react", reaction: "cheer" })).response.status, 200);
@@ -91,18 +99,21 @@ test("anonymous read, player grant, two-sided qualification, removal and hardwar
   const two = await player("Two");
   assert.equal((await request(one)).data.player.balance, 100);
   assert.equal((await request(two, { action: "join", name: "Two", email: "two@example.test" })).response.status, 200);
+  await request(two);
   const first = await round(one);
   await bet(one, first, "yes", 10);
   assert.equal((await request()).data.rounds[0].qualified, false);
   await bet(two, first, "no", 20);
   const publicRoom = (await request()).data;
   assert.equal(publicRoom.rounds[0].qualified, true);
+  assert.deepEqual(publicRoom.table.seats.map(seat => seat.chips), [90, 80]);
   assert.ok(!JSON.stringify(publicRoom).includes("@example.test"));
   assert.equal((await request(one, { action: "start", round: first })).response.status, 503);
   const result = await request(two, { action: "remove", round: first });
   assert.equal(result.response.status, 200);
   assert.equal((await request(one)).data.player.balance, 100);
   assert.equal((await request(two)).data.player.balance, 100);
+  assert.deepEqual((await request()).data.table.seats.map(seat => seat.chips), [100, 100]);
 });
 
 test("an unblocked override settles Yes and conserves the pot", async () => {
@@ -124,6 +135,7 @@ test("an unblocked override settles Yes and conserves the pot", async () => {
   assert.equal((await request(one)).data.player.balance, 106);
   assert.equal((await request(two)).data.player.balance, 94);
   assert.equal((await request(one)).data.player.balance, 106);
+  assert.deepEqual((await request()).data.table.seats.map(seat => seat.chips), [106, 94]);
 });
 
 test("one veto keeps an Unclear ruling a win for No", async () => {
