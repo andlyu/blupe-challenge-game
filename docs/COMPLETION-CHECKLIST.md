@@ -506,6 +506,10 @@ before any completion claim.
 
 - Public revision `7bc5d91ef9290823f7d8a51d9dbdb6ed17fb4a28` served the matching portrait sheet as WebP and retained live Robo-house Observer playback. An isolated two-player browser fixture showed distinct named portraits and verified Wave and Cheer appeared on the sender’s seat for the other player. The 390 px fixture fit without horizontal overflow. Twelve Worker tests passed, including reaction expiry and anonymous visibility. No physical run was part of this check.
 
+### December 11, 2026 visible chip stacks and demo seats
+
+- Public revision `a6525ebb1c3f43c8e7629147e0b63766aa3ad047` showed a numbered real seat and three labeled demo seats with 100 chips each beside the live Robo-house feed. At 390 px all four chip stacks were visible without horizontal overflow. Twelve Worker tests verified that demo characters step aside at two real players, display names remain scoped to joined players, and visible balances follow bets, refunds, and settlement.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
