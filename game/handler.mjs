@@ -15,14 +15,29 @@ async function tablePresence(db, player, players, now) {
       ON CONFLICT(player_id) DO UPDATE SET last_seen = excluded.last_seen WHERE last_seen <= ?`)
       .bind(player.id, now, now - 12_000).run();
   }
-  const { results } = await db.prepare("SELECT player_id FROM table_presence WHERE last_seen > ?").bind(now - 45_000).all();
-  const active = new Set(results.map(row => row.player_id));
-  const seated = players.filter(member => active.has(member.id));
-  return { count: seated.length, seats: player ? seated.map(member => ({ name: member.name, mine: member.id === player.id })) : [] };
+  const { results } = await db.prepare("SELECT player_id, reaction, reacted_at FROM table_presence WHERE last_seen > ?").bind(now - 45_000).all();
+  const active = new Map(results.map(row => [row.player_id, row]));
+  const seated = players.flatMap((member, index) => active.has(member.id) ? [{ member, portrait: index % 9 }] : []);
+  return { count: seated.length, seats: player ? seated.map(({ member, portrait }) => {
+    const { reaction, reacted_at: reactedAt } = active.get(member.id);
+    return { name: member.name, mine: member.id === player.id, portrait,
+      ...(reactedAt > now - 8000 ? { reaction, reactedAt } : {}) };
+  }) : [] };
 }
 
 const reply = (data, status = 200, headers = {}) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+
+async function react(db, player, reaction) {
+  if (reaction !== "wave" && reaction !== "cheer") throw new GameError("Choose Wave or Cheer.");
+  const now = Date.now();
+  const result = await db.prepare(`INSERT INTO table_presence (player_id, last_seen, reaction, reacted_at)
+    VALUES (?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET
+      last_seen = MAX(last_seen, excluded.last_seen), reaction = excluded.reaction, reacted_at = excluded.reacted_at
+      WHERE reacted_at IS NULL OR reacted_at <= ?`).bind(player.id, now, reaction, now, now - 1500).run();
+  if (!result.meta.changes) throw new GameError("Give it a moment before reacting again.", 429);
+  return reply({ ok: true });
+}
 
 function frontend(body, type) {
   return new Response(body, { headers: { "Content-Type": type,
@@ -60,6 +75,7 @@ async function mutation(request, env, hash) {
   const player = hash ? state.players.find(member => member.hash === hash) : null;
   if (input.action === "join") return join(env, input, request, player);
   if (!player) throw new GameError("Join the game to do that.", 401);
+  if (input.action === "react") return react(env.DB, player, input.reaction);
   const id = textField(input.id, 50, "a request ID");
   const duplicate = state.seen.includes(player.id + ":" + id);
   if (duplicate) return reply({ ok: true });
@@ -111,6 +127,11 @@ export default {
     if (request.method === "GET" && url.pathname === "/") return frontend(HTML, "text/html; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/game.css") return frontend(CSS, "text/css; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/game.js") return frontend(BROWSER, "text/javascript; charset=utf-8");
+    if (request.method === "GET" && url.pathname === "/seat-characters.webp") {
+      return new Response(Uint8Array.from(atob(CHARACTER_SHEET), char => char.charCodeAt(0)), { headers: {
+        "Content-Type": "image/webp", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"
+      } });
+    }
     if (!["/api/game", "/api/camera", "/api/feed"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     try {
       if (url.pathname === "/api/camera") {

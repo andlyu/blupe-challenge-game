@@ -34,7 +34,17 @@
           </figure>
           <ul class="seat-rail" id="near-seats" aria-label="Seats below the screen" hidden></ul>
         </div>
-        <div class="camera-bar camera-footer"><p id="camera-station"></p><button id="expand-camera" class="quiet" type="button" hidden>Full screen</button></div>
+        <div class="camera-bar camera-footer">
+          <p id="camera-station"></p>
+          <div class="watch-actions">
+            <div id="table-reactions" class="watch-actions" role="group" aria-label="React at the table" hidden>
+              <button class="quiet" type="button" data-reaction-button="wave">Wave</button>
+              <button class="quiet" type="button" data-reaction-button="cheer">Cheer</button>
+            </div>
+            <button id="expand-camera" class="quiet" type="button" hidden>Full screen</button>
+          </div>
+          <span id="reaction-status" class="sr-only" role="status"></span>
+        </div>
       </section>
       <section class="bet-panel" id="featured" aria-labelledby="featured-title">
         <p class="bet-status" id="featured-status">Featured challenge</p>

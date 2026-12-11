@@ -12,6 +12,8 @@ let lastLaunchOptions = "", submittingProposal = false;
 let pendingKeyRound = null, configuringRound = null;
 const amount = new Map();
 let featured, selectedSide, betting = false;
+let lastAnnouncedReaction = 0;
+const reactionLabels = { wave: "Waved", cheer: "Cheered" };
 let cameraRobot, cameraImage, cameraPending = false, nextCameraCheck = 0;
 const observerVideo = byId("observer-source");
 const observerFrame = byId("observer-frame");
@@ -137,8 +139,13 @@ function renderTable(table) {
   const waiting = occupied < (game.player ? 2 : 1);
   byId("table-status").textContent = waiting ? "Waiting for players" : `${occupied} seated`;
   byId("table-status").dataset.waiting = String(waiting);
-  const seat = member => `<li class="seat ${member.mine ? "seat-you" : ""}"><span class="seat-avatar" aria-hidden="true"></span>
-    <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
+  const seat = member => {
+    const portrait = Number.isInteger(member.portrait) && member.portrait >= 0 && member.portrait < 9 ? member.portrait : 0;
+    const reaction = Object.hasOwn(reactionLabels, member.reaction) ? reactionLabels[member.reaction] : "";
+    return `<li class="seat ${member.mine ? "seat-you" : ""}"${reaction ? ` data-reacted-at="${escaped(member.reactedAt)}"` : ""}>
+      <span class="seat-avatar" data-portrait="${portrait}" aria-hidden="true">${reaction ? `<span class="seat-reaction">${reaction}</span>` : ""}</span>
+      <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
+  };
   const openSeat = '<li class="seat seat-open"><span class="seat-avatar" aria-hidden="true"></span><span class="seat-name">Open seat</span></li>';
   const others = seats.filter(member => !member.mine);
   const flankCount = others.length > 1 ? 2 : 0;
@@ -152,11 +159,17 @@ function renderTable(table) {
     "near-seats": near.map(seat).join("")
   };
   byId("seats-across").hidden = !game.player;
+  byId("table-reactions").hidden = !game.player;
   byId("watch-table").dataset.lateral = String(flankCount > 0);
   for (const [id, html] of Object.entries(rails)) {
     const rail = byId(id);
     rail.hidden = !game.player || !html;
     if (rail.innerHTML !== html) rail.innerHTML = html;
+  }
+  const latest = seats.reduce((latest, seat) => seat.reactedAt > (latest?.reactedAt ?? 0) ? seat : latest, null);
+  if (latest?.reactedAt > lastAnnouncedReaction && Object.hasOwn(reactionLabels, latest.reaction)) {
+    lastAnnouncedReaction = latest.reactedAt;
+    byId("reaction-status").textContent = `${latest.mine ? "You" : latest.name} ${reactionLabels[latest.reaction].toLowerCase()}.`;
   }
 }
 
@@ -453,6 +466,14 @@ byId("featured-configure").onclick = () => {
   if (game.player) showProposal(featured);
   else byId("join-dialog").showModal();
 };
+byId("table-reactions").addEventListener("click", async event => {
+  const button = event.target.closest("button[data-reaction-button]");
+  if (!button || !game?.player) return;
+  button.disabled = true;
+  try { await ask("react", { reaction: button.dataset.reactionButton }); message(""); }
+  catch (error) { message(error.message); }
+  finally { button.disabled = false; }
+});
 for (const side of ["yes", "no"]) {
   byId(`pick-${side}`).onclick = () => {
     selectedSide = side;

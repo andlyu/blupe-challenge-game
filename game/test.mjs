@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 execFileSync(process.execPath, ["game/build.mjs"]);
 const worker = (await import("../dist/server/index.js")).default;
-const migrations = ["0000_challenge_game.sql", "0001_table_presence.sql"].map(file =>
+const migrations = ["0000_challenge_game.sql", "0001_table_presence.sql", "0002_table_reactions.sql"].map(file =>
   readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
 const origin = "https://example.test";
 
@@ -57,13 +57,31 @@ test("joined players see the real active seats and anonymous spectators receive 
   const { request, player, sqlite } = start();
   assert.deepEqual((await request()).data.table, { count: 0, seats: [] });
   const one = await player("One");
-  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true }] });
+  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true, portrait: 0 }] });
   const two = await player("Two");
-  assert.deepEqual((await request(two)).data.table, { count: 2, seats: [{ name: "One", mine: false }, { name: "Two", mine: true }] });
-  assert.deepEqual((await request(one)).data.table, { count: 2, seats: [{ name: "One", mine: true }, { name: "Two", mine: false }] });
+  assert.deepEqual((await request(two)).data.table, { count: 2, seats: [{ name: "One", mine: false, portrait: 0 }, { name: "Two", mine: true, portrait: 1 }] });
+  assert.deepEqual((await request(one)).data.table, { count: 2, seats: [{ name: "One", mine: true, portrait: 0 }, { name: "Two", mine: false, portrait: 1 }] });
   assert.deepEqual((await request()).data.table, { count: 2, seats: [] });
   sqlite.prepare("UPDATE table_presence SET last_seen = ?").run(Date.now() - 46_000);
-  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true }] });
+  assert.deepEqual((await request(one)).data.table, { count: 1, seats: [{ name: "One", mine: true, portrait: 0 }] });
+});
+
+test("seat reactions reach joined players, expire, and stay out of the anonymous view", async () => {
+  const { request, player, sqlite } = start();
+  const one = await player("One");
+  const two = await player("Two");
+  assert.equal((await request(null, { action: "react", reaction: "wave" })).response.status, 401);
+  assert.equal((await request(one, { action: "react", reaction: "other" })).response.status, 400);
+  assert.equal((await request(one, { action: "react", reaction: "wave" })).response.status, 200);
+  const seat = (await request(two)).data.table.seats.find(member => member.name === "One");
+  assert.ok(seat.reactedAt > Date.now() - 8000);
+  assert.equal(seat.reaction, "wave");
+  assert.equal(seat.mine, false);
+  assert.equal((await request(one, { action: "react", reaction: "cheer" })).response.status, 429);
+  assert.deepEqual((await request()).data.table, { count: 2, seats: [] });
+  sqlite.prepare("UPDATE table_presence SET reacted_at = ? WHERE reaction = 'wave'").run(Date.now() - 9000);
+  assert.equal((await request(two)).data.table.seats.find(member => member.name === "One").reaction, undefined);
+  assert.equal((await request(one, { action: "react", reaction: "cheer" })).response.status, 200);
 });
 
 test("anonymous read, player grant, two-sided qualification, removal and hardware boundary", async () => {

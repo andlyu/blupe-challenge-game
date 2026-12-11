@@ -4,6 +4,17 @@ A public game for watching physical BluPe YAM runs and staking virtual poker chi
 
 The room shows the room-facing Observer camera beside the featured challenge. Join to see the active players seated around the view. A lone player sees “Waiting for players.” Use Full screen for a room display, or open the game on a phone to bet. The camera remains visible while no run is active. The featured round follows the active run, then the top of the queue when the room is idle.
 
+## Character portraits
+
+The nine illustrated heads in `game/seat-characters.webp` are assigned in join order. Wave and Cheer briefly appear on the sender's character for everyone seated.
+
+<details>
+<summary>Built-in ImageGen prompt</summary>
+
+> Use case: illustration-story. Asset type: one transparent square sprite sheet of nine original adult character head portraits for tiny seats in an online robot watch party. Arrange exactly nine heads in an evenly spaced 3 by 3 grid. Every head is centered in its own equal square cell, fits well inside it with ample transparent gutters, and is wholly separate from its neighbors. Cropped head and neck only, front or gentle three-quarter view, no circles, cards, bodies, objects, borders, labels, or text. Art direction: friendly small game sprites, hand-drawn gouache with clean dark edges, big simple expressive facial features readable at 40 pixels, contemporary hair and one or two pairs of glasses. Nine clearly different adult faces across a range of skin tones, hairstyles and presentations. Quiet warm umber, coral, soft violet and teal accent colors appropriate against dark forest green, balanced contrast. Transparent backdrop throughout.
+
+</details>
+
 The pilot runs block-and-tray challenges. A player selects the challenge setup and success rule, and BluPe executes the corresponding block-placement task. A verdict of Unclear settles as No unless an override goes through. Players have 30 seconds to propose an override and a further 30 seconds to veto one that is proposed.
 
 ## Build and hosting
