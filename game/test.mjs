@@ -302,23 +302,27 @@ test("a runner error leaves station status unknown", async context => {
   assert.ok(data.launchOptions.robots.every(robot => robot.connected === null));
 });
 
-test("previously published Gemini drafts get prompts and models while committed rounds retain their original rule", async () => {
+test("retired models leave the open board and refund stakes while past rounds retain their results", async () => {
   const { request, player, inject } = start();
-  await player("One");
+  const one = await player("One");
   inject(state => {
     state.rounds = [
       { id: "draft", creator: "gemini", task: "tray", question: "Is the block in the tray?", phase: "open", bets: [] },
-      { id: "prior", creator: "gemini", task: "upright", question: "Is the block upright?", phase: "open",
-        bets: [{ side: "yes", amount: 2 }], launch: { policyLabel: "Original policy" } }
+      { id: "staked", creator: "gemini", task: "upright", question: "Is the block upright?", phase: "open",
+        bets: [{ playerId: state.players[0].id, side: "yes", amount: 2 }], launch: { policyLabel: "Original policy" } },
+      { id: "prior", creator: "gemini", task: "upright", question: "Is the block upright?", phase: "settled",
+        bets: [], final: "yes", launch: { policyLabel: "Original policy" } }
     ];
   });
-  const { data } = await request();
-  assert.equal(data.rounds[0].policyLabel, "Dream-1");
-  assert.match(data.rounds[0].prompt, /^Pick up the designated block/);
-  assert.equal(data.rounds[0].needsSettings, false);
-  assert.equal(data.rounds[0].legacyRule, undefined);
-  assert.equal(data.rounds[1].policyLabel, "Original policy");
-  assert.equal(data.rounds[1].legacyRule, "Is the block upright?");
+  const staleBet = await request(one, { action: "bet", round: "staked", side: "yes", amount: 1 });
+  assert.match(staleBet.data.error, /retired model/);
+  const { data } = await request(one);
+  assert.deepEqual(data.rounds.map(round => round.phase), ["canceled", "canceled", "settled"]);
+  assert.equal(data.player.balance, 100);
+  assert.equal(data.rounds[1].message, "Model retired. Stakes returned.");
+  assert.equal(data.rounds[2].policyLabel, "Original policy");
+  assert.equal(data.rounds[2].legacyRule, "Is the block upright?");
+  assert.equal(data.rounds[2].final, "yes");
 });
 
 test("Gemini drafts challenges in an empty room without registering a spectator", async context => {

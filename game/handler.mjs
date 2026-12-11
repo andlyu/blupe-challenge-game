@@ -171,7 +171,7 @@ export default {
           ctx.waitUntil(advanceRound(env, now).catch(() => {}));
         }
         const options = await launchCatalog(env, now);
-        state = await prepareOldSuggestions(env.DB, state, options);
+        state = await retireOldProposals(env.DB, state);
         const player = hash ? state.players.find(member => member.hash === hash) : null;
         if (env.GEMINI_API_KEY && wantsSuggestions(state, now)) {
           ctx.waitUntil(fillSuggestions(env, now, options).catch(error => {

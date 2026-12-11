@@ -147,6 +147,12 @@ function launchSelection(input, catalog) {
     duration, provider: policy.provider, model: policy.model, controllerId: policy.controllerId };
 }
 
+function usesProposalModel(round) {
+  const launch = round.launch;
+  return PROPOSAL_MODELS.some(policy => policy.id === launch?.policyId &&
+    policy.controllerId === launch.controllerId && policy.provider === launch.provider && policy.model === launch.model);
+}
+
 async function sendRun(env, round, runner, key) {
   const selection = round.launch;
   const direct = selection.controllerId
@@ -427,19 +433,18 @@ function wantsSuggestions(state, now) {
     !state.rounds.some(round => qualifies(round) || round.creator === "gemini" && round.phase === "open");
 }
 
-function unconfiguredSuggestion(round) {
-  return round.creator === "gemini" && round.phase === "open" && !round.launch && !round.bets.length;
+function legacyOpenRound(round) {
+  return round.phase === "open" && !usesProposalModel(round);
 }
 
-async function prepareOldSuggestions(db, state, catalog) {
-  if (!catalog.robots.length || !state.rounds.some(unconfiguredSuggestion)) return state;
+async function retireOldProposals(db, state) {
+  if (!state.rounds.some(legacyOpenRound)) return state;
   await editRoom(db, current => {
-    const drafts = current.rounds.filter(unconfiguredSuggestion);
-    if (!drafts.length) return null;
-    for (const [index, draft] of drafts.entries()) {
-      const policy = PROPOSAL_MODELS[index % PROPOSAL_MODELS.length];
-      draft.prompt = proposalPrompt(promptFor(draft));
-      draft.launch = launchSelection({ modelId: policy.id }, catalog);
+    const legacy = current.rounds.filter(legacyOpenRound);
+    if (!legacy.length) return null;
+    for (const round of legacy) {
+      cancelRun(round, round.bets.length ? "Model retired. Stakes returned." : "Model retired.");
+      round.modelRetired = true;
     }
     return true;
   });

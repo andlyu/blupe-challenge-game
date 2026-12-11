@@ -41,7 +41,7 @@ function totals(round) {
 
 function qualifies(round) {
   const sum = totals(round);
-  return round.phase === "open" && sum.yes > 0 && sum.no > 0;
+  return round.phase === "open" && usesProposalModel(round) && sum.yes > 0 && sum.no > 0;
 }
 
 function balance(state, playerId) {
@@ -85,7 +85,7 @@ function newProposal(state, input, creator, id, now, launch) {
 
 function change(state, player, input, now, id, launch) {
   if (input.action === "propose") {
-    if (state.rounds.filter(round => round.creator === player.id).length >= 10) {
+    if (state.rounds.filter(round => round.creator === player.id && !round.modelRetired).length >= 10) {
       throw new GameError("You’ve used your ten proposal slots.");
     }
     newProposal(state, input, player.id, id, now, launch);
@@ -104,7 +104,7 @@ function change(state, player, input, now, id, launch) {
     if (round.phase !== "open" || !["yes", "no"].includes(input.side) || !Number.isSafeInteger(amount) || amount < 1) {
       throw new GameError("Choose a side and a whole number of chips on an open challenge.");
     }
-    if (!round.launch) throw new GameError("Choose the run settings before betting.");
+    if (!usesProposalModel(round)) throw new GameError("This proposal uses a retired model. Create a new proposal.");
     if (balance(state, player.id) < amount) throw new GameError("You don’t have that many chips available.");
     const bet = round.bets.find(item => item.playerId === player.id);
     if (bet && bet.side !== input.side) throw new GameError("Your chips are already on the other side.");
@@ -119,7 +119,6 @@ function change(state, player, input, now, id, launch) {
     round.rank = Math.min(...state.rounds.map(item => item.rank)) - 1;
   } else if (input.action === "start") {
     if (!qualifies(round)) throw new GameError("This challenge needs bets on both sides.");
-    if (!round.launch) throw new GameError("Create a new proposal with a robot, runner, and time limit.");
     if (state.rounds.some(item => ACTIVE.has(item.phase))) throw new GameError("Finish the active run first.");
     round.phase = "starting";
     round.runnerId = player.id;
