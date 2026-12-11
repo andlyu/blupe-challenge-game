@@ -486,6 +486,12 @@ before any completion claim.
 - Production smoke on revision `b7986bdd616aa88b7939587a102137ed97952f70` returned the live Playground roster and three Gemini drafts. Robo-house YAM was connected and YAM-1 was disconnected. Both [Robo-house observation](https://yam-session-api.n5hthc3gj4cqy.us-east-1.cs.amazonlightsail.com/v1/robots/robot-ba8413962083809c/observation) and [YAM-1 observation](https://yam-session-api.n5hthc3gj4cqy.us-east-1.cs.amazonlightsail.com/v1/robots/yam-1/observation) reported `DISABLED`, `homed: false`, and `hardware_not_initialized` on December 11.
 - Physical acceptance remains pending. No test visitor joined the robot queue and no run was launched. The first participating player chooses the station, runner, and time limit. Operator readiness and the matching physical run, live footage, new replay, adjudication, settlement, and timings remain open.
 
+### December 11, 2026 camera-first room release
+
+- Public revision `c33014ad49979e27103d46d9db5143169aee9cb0` displayed the idle Robo-house YAM camera to an anonymous browser. The public endpoint returned three distinct JPEG frames. YAM-1 returned `503` when checked directly through Playground's visitor camera endpoint.
+- The deployed page showed the featured challenge next to the camera at desktop width and below it at 390 px, with a Bet shortcut. The public Join Game dialog opened without a submission. An isolated fixture using the same Worker and browser code placed 5 virtual chips on Yes and showed the 95-chip balance. All ten Worker tests passed.
+- This release verified spectator footage between runs. Physical trial acceptance remains open.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
