@@ -492,6 +492,12 @@ before any completion claim.
 - The deployed page showed the featured challenge next to the camera at desktop width and below it at 390 px, with a Bet shortcut. The public Join Game dialog opened without a submission. An isolated fixture using the same Worker and browser code placed 5 virtual chips on Yes and showed the 95-chip balance. All ten Worker tests passed.
 - This release verified spectator footage between runs. Physical trial acceptance remains open.
 
+### December 11, 2026 seated table and Observer release
+
+- Public revision `d1e6d7bad1e0ebf9d3503c9b15eacd8dc5b4cc41` played the live room-facing Robo-house Observer tile from the public 2560×1080 feed. The browser rendered the 1920×1080 tile, with video time advancing from 9.15 to 20.03 seconds during the verification. The direct Observer still endpoints returned `503` when probed before release.
+- A two-browser fixture verified an open opposite seat and “Waiting for players” for a lone joined player. Both players saw the other's display name after a second join. A 390 px browser check showed the seats above and below the Observer area. The public anonymous API returned only the seat count. Eleven Worker tests passed.
+- This release verified seating and existing spectator playback. Physical trial acceptance remains open.
+
 - Paper / method (link and version):
 - Model-choice evidence (question/response or prior explicit choice/delegation,
   reference, per-role preferences and constraints; or no-model explanation):
