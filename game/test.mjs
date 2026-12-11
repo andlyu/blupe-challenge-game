@@ -153,7 +153,7 @@ test("runner session, archive fallback and live review use the matched attempt",
     }, { headers: { "set-cookie": "visitor=fixture; Path=/" } });
     if (url.pathname === "/api/run") {
       callsToRun++;
-      assert.equal(init.headers.Cookie, "visitor=fixture");
+      assert.equal(init.headers.get("Cookie"), "visitor=fixture");
       const payload = JSON.parse(init.body);
       assert.equal(payload.runner_name, "One");
       assert.equal(payload.email_run_video, false);

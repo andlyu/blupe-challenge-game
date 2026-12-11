@@ -45,7 +45,7 @@ async function runnerRequest(env, path, session, payload, robotId = session?.rob
     if (session?.csrf) headers["X-Yam-Runner-Token"] = session.csrf;
   }
   const result = await fetch(origin + path, {
-    method: post ? "POST" : "GET", headers, redirect: "error",
+    method: post ? "POST" : "GET", headers: new Headers(headers), redirect: "manual", cache: "no-store",
     body: post ? JSON.stringify(payload) : undefined, signal: deadlineSignal(12_000)
   });
   if (!result.ok) {
@@ -99,7 +99,8 @@ async function selectRobots(env, now) {
     const rosterStatus = Number.isInteger(error?.status) ? `http-${error.status}`
       : error?.name === "TimeoutError" ? "timeout" : error instanceof SyntaxError ? "invalid-response" : "unreachable";
     const robots = (cached?.value.robots ?? KNOWN_YAMS).map(robot => ({ ...robot, connected: null }));
-    const value = { robots, rosterStatus };
+    const rosterDiagnostic = rosterStatus === "unreachable" ? String(error?.message ?? "").replace(/[^a-z0-9 .,:_/()'-]/gi, "").slice(0, 130) : undefined;
+    const value = { robots, rosterStatus, rosterDiagnostic };
     robotCache.set(origin, { value, until: now + 5_000 });
     return value;
   }
@@ -136,10 +137,10 @@ async function controllerChoices(env, robot, now) {
 }
 
 async function launchCatalog(env, now, includeControllers) {
-  const { robots, rosterStatus } = await selectRobots(env, now);
+  const { robots, rosterStatus, rosterDiagnostic } = await selectRobots(env, now);
   const direct = env.BLUPE_RUNNER_ORIGIN && includeControllers
     ? (await Promise.all(robots.map(robot => controllerChoices(env, robot, now)))).flat() : [];
-  return { robots, rosterStatus, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
+  return { robots, rosterStatus, rosterDiagnostic, policies: RUNNER_POLICIES.concat(direct), duration: RUN_TIME };
 }
 
 function launchSelection(input, catalog) {
