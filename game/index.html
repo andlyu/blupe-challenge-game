@@ -19,8 +19,12 @@
     <div class="room">
       <section id="camera" class="camera" aria-labelledby="camera-title">
         <div class="camera-bar"><h1 id="camera-title">At the table</h1><span id="table-status" role="status">Waiting for players</span></div>
-        <div class="watch-table">
-          <ul class="seat-rail" id="far-seats" aria-label="Seats across the table" hidden></ul>
+        <div class="watch-table" id="watch-table">
+          <div class="seats-across" id="seats-across" hidden>
+            <ul class="seat-rail" id="far-seats" aria-label="Seats above the screen" hidden></ul>
+            <ul class="seat-rail side-seats" id="left-seats" aria-label="Seats to the left of the screen" hidden></ul>
+            <ul class="seat-rail side-seats" id="right-seats" aria-label="Seats to the right of the screen" hidden></ul>
+          </div>
           <figure class="camera-frame">
             <video id="observer-source" muted autoplay playsinline crossorigin="anonymous" aria-hidden="true" tabindex="-1"></video>
             <canvas id="observer-frame" role="img" aria-label="Live Observer view of the BluPe robot arms" hidden></canvas>
@@ -28,7 +32,7 @@
             <p id="camera-empty">Connecting to the Observer camera…</p>
             <figcaption id="camera-status" role="status" data-state="waiting">Observer view · Connecting</figcaption>
           </figure>
-          <ul class="seat-rail" id="near-seats" aria-label="Seats on this side of the table" hidden></ul>
+          <ul class="seat-rail" id="near-seats" aria-label="Seats below the screen" hidden></ul>
         </div>
         <div class="camera-bar camera-footer"><p id="camera-station"></p><button id="expand-camera" class="quiet" type="button" hidden>Full screen</button></div>
       </section>

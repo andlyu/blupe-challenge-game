@@ -137,19 +137,27 @@ function renderTable(table) {
   const waiting = occupied < (game.player ? 2 : 1);
   byId("table-status").textContent = waiting ? "Waiting for players" : `${occupied} seated`;
   byId("table-status").dataset.waiting = String(waiting);
-  const seat = member => {
-    const initials = member.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
-    return `<li class="seat ${member.mine ? "seat-you" : ""}"><span class="seat-avatar" aria-hidden="true">${escaped(initials)}</span>
-      <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
-  };
-  const others = seats.filter(member => !member.mine);
-  const half = Math.ceil(others.length / 2);
-  const near = byId("near-seats"), far = byId("far-seats");
-  far.hidden = near.hidden = !game.player;
-  const own = seats.find(member => member.mine);
+  const seat = member => `<li class="seat ${member.mine ? "seat-you" : ""}"><span class="seat-avatar" aria-hidden="true"></span>
+    <span class="seat-name">${escaped(member.name)}${member.mine ? ' <span class="seat-me">(you)</span>' : ""}</span></li>`;
   const openSeat = '<li class="seat seat-open"><span class="seat-avatar" aria-hidden="true"></span><span class="seat-name">Open seat</span></li>';
-  far.innerHTML = others.length ? others.slice(0, half).map(seat).join("") : openSeat;
-  near.innerHTML = (own ? seat(own) : "") + others.slice(half).map(seat).join("");
+  const others = seats.filter(member => !member.mine);
+  const flankCount = others.length > 1 ? 2 : 0;
+  const across = others.slice(flankCount);
+  const half = Math.ceil(across.length / 2);
+  const near = seats.filter(member => member.mine).concat(across.slice(half));
+  const rails = {
+    "far-seats": across.slice(0, half).map(seat).join("") || (waiting ? openSeat : ""),
+    "left-seats": flankCount ? seat(others[0]) : "",
+    "right-seats": flankCount ? seat(others[1]) : "",
+    "near-seats": near.map(seat).join("")
+  };
+  byId("seats-across").hidden = !game.player;
+  byId("watch-table").dataset.lateral = String(flankCount > 0);
+  for (const [id, html] of Object.entries(rails)) {
+    const rail = byId(id);
+    rail.hidden = !game.player || !html;
+    if (rail.innerHTML !== html) rail.innerHTML = html;
+  }
 }
 
 function stopObserver() {
